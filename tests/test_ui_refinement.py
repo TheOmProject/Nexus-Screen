@@ -75,6 +75,9 @@ for folder in ("nexus/screens", "nexus/widgets"):
 check(not literal, f"small text uses the shared scale ({literal[:5]})")
 
 # ── Print Status: one thumbnail (the large hero), Baby Step key instead of inline controls ──
+from nexus.moonraker import simulator  # noqa: E402
+from tests._thumb_fixture import thumbs_dir  # noqa: E402
+simulator.THUMBS_DIR = thumbs_dir()  # real printer thumbnails, or a generated one off the dev printer
 src = SimulatedSource("printing", "both", 60000, sim_file="Lid_PLA_4h34m.gcode")
 win = MainWindow(src)
 win.show()

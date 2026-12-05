@@ -302,6 +302,7 @@ import tempfile
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
 from PyQt6.QtGui import QColor as _QColor, QImage
 from nexus.moonraker import simulator
+from tests._thumb_fixture import thumbs_dir  # real dev-printer thumbnails or a generated one
 
 
 def png_bytes(w, h, colour):
@@ -766,7 +767,7 @@ c._last = {"connected": True, "state": "printing"}
 check(not c.run_batch([("extrude", {"moves": "G1 E5 F300", "seconds": 1.0})]), "live: extrude refused while printing")
 
 # ── Final phase: full navigation inventory + remaining screens ──────────────
-simulator.THUMBS_DIR = os.path.expanduser("~/printer_data/gcodes/.thumbs")  # undo the thumbnail test's temp dir
+simulator.THUMBS_DIR = thumbs_dir()  # undo the thumbnail test's temp dir
 from PyQt6.QtWidgets import QAbstractButton
 
 
@@ -1223,7 +1224,7 @@ check(c._query is None, "Klipper ready again: objects + configuration (kinematic
 check(devices.config_summary({"printer": {"kinematics": "corexz"}})["kinematics"] == "corexz",
       "kinematics read from configfile.settings.printer.kinematics")
 
-simulator.THUMBS_DIR = os.path.expanduser("~/printer_data/gcodes/.thumbs")
+simulator.THUMBS_DIR = thumbs_dir()
 src = SimulatedSource("printing", "both", 60000, sim_file="Lid_PLA_4h34m.gcode")
 src._data["config"]["kinematics"] = "delta"
 win = MainWindow(src); win.show(); src.start(); wait(30)

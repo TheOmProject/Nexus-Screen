@@ -210,6 +210,10 @@ class MoonrakerClient(QObject):
         self._caps_backoff = CAPS_RETRY_MS
         self._has_toolchanger = False
         self._link = None  # last logged connection state: "up" / "down"
+        # False while status polls fail: ordinary commands are refused. Deliberately separate from _last so a
+        # single failed/timed-out poll can never block EMERGENCY_STOP (it only needs command mode + a printer
+        # that has been seen connected; a request to a dead link simply fails and is reported).
+        self._link_ok = True
         self._profiles = profiles.defaults()
         self._mesh = None
         self._mesh_profile = None
@@ -263,8 +267,7 @@ class MoonrakerClient(QObject):
             message = str(exc)[:80]
             self._query = None
             self._caps_timer.stop()
-            # commands re-check self._last: never send to a link that just failed
-            self._last = {**self._last, "connected": False, "state": "offline", "message": message}
+            self._link_ok = False  # ordinary commands are refused until a poll succeeds again
             self._log_link("down", message)
             self.data_updated.emit({"connected": False, "state": "offline", "message": message})
             self._timer.start(self._backoff)
@@ -304,6 +307,7 @@ class MoonrakerClient(QObject):
     def _on_status(self, result):
         for name, values in result.get("status", {}).items():
             self._status.setdefault(name, {}).update(values)
+        self._link_ok = True
         self._log_link("up")
         klippy = self._status.get("webhooks", {}).get("state")
         if klippy != self._klippy_state:
@@ -502,7 +506,7 @@ class MoonrakerClient(QObject):
         self._track(reply, done)
 
     def _allowed(self, *states):
-        return (self.commands_enabled and not self.busy and self._last.get("connected")
+        return (self.commands_enabled and not self.busy and self._link_ok and self._last.get("connected")
                 and self._last.get("state") in states)
 
     def pause(self):
@@ -566,7 +570,7 @@ class MoonrakerClient(QObject):
 
     def save_profiles(self, store):
         """Filament profiles -> Moonraker database (only with --allow-commands)."""
-        if not (self.commands_enabled and self._last.get("connected")):
+        if not (self.commands_enabled and self._link_ok and self._last.get("connected")):
             return False
         self._profiles = store
         self._post("/server/database/item", {"namespace": DB_NAMESPACE, "key": PROFILES_KEY, "value": store})
@@ -574,7 +578,7 @@ class MoonrakerClient(QObject):
 
     def set_tool_meta(self, tool, color=None, material=None):
         """Toolhead colour/material live in Moonraker's database, not in printer config."""
-        if not (self.commands_enabled and self._last.get("connected")):
+        if not (self.commands_enabled and self._link_ok and self._last.get("connected")):
             return False
         entry = dict(self._tool_meta.get(tool, {}))
         if color:
@@ -599,7 +603,7 @@ class MoonrakerClient(QObject):
 
     def call(self, key, path_params=None, query=None, body=None):
         """Non-G-code Moonraker operation from commands.API (print start, file ops, restarts…)."""
-        if not (self.commands_enabled and self._last.get("connected") and not self.busy):
+        if not (self.commands_enabled and self._link_ok and self._last.get("connected") and not self.busy):
             return False
         if not commands.api_allows(key, self._last.get("state")):
             return False
@@ -609,7 +613,8 @@ class MoonrakerClient(QObject):
         return True
 
     def emergency_stop(self):
-        """Never blocked by 'busy' or printer state: only needs a connection and command mode."""
+        """Never blocked by 'busy', printer state or a failed status poll: only needs command mode and a printer
+        that has been seen connected (see _link_ok)."""
         if not (self.commands_enabled and self._last.get("connected")):
             return False
         self._send("POST", "/printer/emergency_stop", label="EMERGENCY_STOP", block=False)

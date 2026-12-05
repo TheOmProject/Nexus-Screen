@@ -508,6 +508,10 @@ check(win._root.topbar._state == "offline", "link lost: top bar shows Disconnect
 win.control.set_data(win._last_data, True)
 check(win.control.notice.startswith("Disconnected"), "link lost: Control says Disconnected (not view-only)")
 check(not win.run("home", axes=""), "link lost: run() refused")
+check(not src.run("home", axes="") and not src.call("klipper_restart"), "link lost: client refuses ordinary commands")
+check(src.emergency_stop(), "link lost: client still attempts EMERGENCY_STOP (a failed poll never blocks it)")
+wait(300)
+win.confirm_dialog.hide()  # the attempt fails against the stopped server and is reported, as intended
 srv = FakeMoonraker(lk, port)  # Moonraker restarted on the same port
 check(wait_until(lambda: win._data.get("connected") and win._data.get("capabilities_ready"), 20000),
       "Moonraker restart: reconnected automatically")

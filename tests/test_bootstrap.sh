@@ -170,10 +170,12 @@ test_git_missing_not_blocked() {
 # ── test: NV prompt appears AFTER NS install ──────────────────────────────────
 test_nv_prompt_after_ns_install() {
   local ns_line nv_line
+  # Since the upfront component selector (0646a5f) the question is asked first; what must hold is that
+  # Nexus Video is only *installed* once Nexus Screen has installed successfully.
   ns_line="$(grep -n 'NEXUS SCREEN INSTALLED SUCCESSFULLY' "${BOOTSTRAP}" | head -1 | cut -d: -f1)"
-  nv_line="$(grep -n 'Install Nexus Video?' "${BOOTSTRAP}" | head -1 | cut -d: -f1)"
+  nv_line="$(grep -n '^if \$INSTALL_NV; then' "${BOOTSTRAP}" | head -1 | cut -d: -f1)"
   if [ -n "$ns_line" ] && [ -n "$nv_line" ] && [ "$nv_line" -gt "$ns_line" ]; then
-    _pass "Nexus Video prompt (line ${nv_line}) is after NS success message (line ${ns_line})"
+    _pass "Nexus Video install (line ${nv_line}) runs after NS success (line ${ns_line})"
   else
     _fail "NV prompt after NS install" \
       "NS success at line ${ns_line:-?}, NV prompt at line ${nv_line:-?}"

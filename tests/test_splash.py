@@ -171,7 +171,18 @@ other = subprocess.Popen([sys.executable, "-c", f"f=open({fb!r},'rb'); import ti
 time.sleep(0.5)
 r = subprocess.run([pre], env=dict(os.environ, NEXUS_FB=fb), capture_output=True, text=True)
 check(r.returncode == 1 and str(other.pid) in r.stderr, "precheck still refuses any other display client")
+# same checks without fuser (psmisc not installed): /proc fallback, never "no holders -> start"
+import shutil, tempfile  # noqa: E401
+nofuser = tempfile.mkdtemp(prefix="nofuser-")
+for tool in ("bash", "readlink", "sort", "tr", "grep"):
+    if shutil.which(tool):
+        os.symlink(shutil.which(tool), os.path.join(nofuser, tool))
+env = dict(os.environ, NEXUS_FB=fb, PATH=nofuser)
+r = subprocess.run([os.path.join(nofuser, "bash"), pre], env=env, capture_output=True, text=True)
+check(r.returncode == 1 and str(other.pid) in r.stderr, f"precheck without fuser still refuses another client ({r.stderr.strip()})")
 other.kill(); other.wait()
+r = subprocess.run([os.path.join(nofuser, "bash"), pre], env=env, capture_output=True, text=True)
+check(r.returncode == 0, f"precheck without fuser allows the splash player alone ({r.stderr.strip()})")
 p.send_signal(signal.SIGTERM); finish(p)
 
 # 7. Nexus Screen side: hidden while the splash plays, shown once it has released the screen
