@@ -74,3 +74,11 @@ sudo systemctl restart nexus-screen
 ```
 
 To return to the update branch later: `git checkout main && git pull --ff-only`.
+
+## Known issues (open)
+
+- **Chamber shown without a chamber sensor.** On a printer with no chamber heater/sensor the top bar and
+  the Home Temperatures card still show a Chamber reading slot (`C --°`). Detection should hide it when no
+  `heater_generic chamber` / `temperature_fan chamber` / `temperature_sensor chamber` object exists.
+- **Per-tool temperatures.** On tool changers only the mounted tool's nozzle temperature is shown on Home,
+  Temperature and the top bar; each tool's own extruder temperature should be visible (e.g. T0–T4).
