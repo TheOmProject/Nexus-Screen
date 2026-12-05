@@ -521,7 +521,7 @@ st = {"fan": {"speed": 0.5}, "heater_fan hotend_fan": {"speed": 1.0}, "controlle
 fans = devices.parse_fans(st)
 check([(f["kind"], f["name"]) for f in fans] == [("part", "Part Cooling Fan"), ("auto", "Controller Fan"),
                                                  ("auto", "Hotend Fan"), ("generic", "Filter")], "parse fans (real objects)")
-check(devices.parse_lights(st) == [{"id": "neopixel rgb_light", "name": "Rgb Light", "led": "rgb_light",
+check(devices.parse_lights(st) == [{"id": "neopixel rgb_light", "name": "Rgb Light", "kind": "led", "led": "rgb_light",
                                     "color": (0.2, 0.4, 0.0)}], "parse neopixel")
 check(devices.heater_name("heater_generic chamber") == "chamber", "heater_generic -> heater name")
 sent.clear()

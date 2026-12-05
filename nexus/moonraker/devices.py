@@ -1,8 +1,20 @@
 """Fans, lights and toolhead status from Klipper objects (discovered, never assumed)."""
+import re
 
 _FAN_KINDS = (("heater_fan ", "auto"), ("controller_fan ", "auto"), ("temperature_fan ", "auto"),
               ("fan_generic ", "generic"))
 _LED_PREFIXES = ("neopixel ", "dotstar ", "led ", "pca9533 ", "pca9632 ")
+# output_pin objects are lights only when their name says so (case lights, chamber lights on a MOSFET/PWM pin);
+# any other output_pin (beeper, relays, power, fans, heaters…) is never offered as a light
+_PIN_LIGHT = re.compile(r"light|lamp|led(s|_|$)|illum|lumin|caselight|bar_?light", re.I)
+_PIN_NOT_LIGHT = re.compile(r"beep|buzz|fan|heat|relay|power|psu|pump|valve|motor|enable|probe|reset|boot|status_led", re.I)
+
+
+def is_light_pin(obj):
+    if not obj.startswith("output_pin "):
+        return False
+    name = obj.split(" ", 1)[1]
+    return bool(_PIN_LIGHT.search(name)) and not _PIN_NOT_LIGHT.search(name)
 
 
 def heater_name(obj):
@@ -15,7 +27,16 @@ def fan_objects(objects):
 
 
 def light_objects(objects):
-    return sorted(o for o in objects if o.startswith(_LED_PREFIXES))
+    return sorted(o for o in objects if o.startswith(_LED_PREFIXES) or is_light_pin(o))
+
+
+def pin_config(settings):
+    """{pin name: {"pwm": bool, "scale": float}} for light output_pins, from configfile settings."""
+    out = {}
+    for key, cfg in settings.items():
+        if is_light_pin(key):
+            out[key.split(" ", 1)[1]] = {"pwm": bool(cfg.get("pwm", False)), "scale": float(cfg.get("scale", 1.0) or 1.0)}
+    return out
 
 
 def _title(name):
@@ -41,16 +62,26 @@ def parse_fans(status):
     return sorted(fans, key=lambda f: (order[f["kind"]], f["id"]))
 
 
-def parse_lights(status):
-    """[{id, name, led, color: (r, g, b)}] using the first chip of each LED chain."""
+def parse_lights(status, pins=None):
+    """[{id, name, kind, ...}] — kind "led": {led, color (r, g, b)} from the first chip of each chain;
+    kind "pin": a light on an output_pin {pin, pwm, scale, color (v, v, v)}: brightness only (or on/off if not PWM).
+    `pins` = pin_config(); pins missing from it are treated as on/off (the safe assumption)."""
     lights = []
+    pins = pins or {}
     for obj in sorted(status):
+        if is_light_pin(obj):
+            name = obj.split(" ", 1)[1]
+            cfg = pins.get(name, {"pwm": False, "scale": 1.0})
+            v = max(0.0, min(1.0, float(status[obj].get("value") or 0.0)))
+            lights.append({"id": obj, "name": _title(name), "kind": "pin", "pin": name, "pwm": cfg["pwm"],
+                           "scale": cfg["scale"], "color": (v, v, v)})
+            continue
         if not obj.startswith(_LED_PREFIXES):
             continue
         data = status[obj].get("color_data") or [[0, 0, 0, 0]]
         r, g, b = (list(data[0]) + [0, 0, 0])[:3]
         led = obj.split(" ", 1)[1]
-        lights.append({"id": obj, "name": _title(led), "led": led, "color": (float(r), float(g), float(b))})
+        lights.append({"id": obj, "name": _title(led), "kind": "led", "led": led, "color": (float(r), float(g), float(b))})
     return lights
 
 

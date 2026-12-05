@@ -22,6 +22,7 @@ COMMANDS = {
     "fan_part":      "M106 S{value}",
     "fan_generic":   "SET_FAN_SPEED FAN={fan} SPEED={speed:.2f}",
     "set_led":       "SET_LED LED={led} RED={r:.3f} GREEN={g:.3f} BLUE={b:.3f}",
+    "set_pin":       "SET_PIN PIN={pin} VALUE={value:.3f}",  # only for lights detected on output_pins
     # motion
     "jog":           "G91\nG1 {axis}{distance:g} F{feed}\nG90",
     "home":          "G28{axes}",

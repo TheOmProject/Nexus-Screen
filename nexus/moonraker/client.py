@@ -85,6 +85,22 @@ def log_command(what, ok, message, state, screen):
         print(f"nexus: command log: {exc}", file=sys.stderr)
 THUMB_CACHE_MAX = 8
 CHAMBER_CANDIDATES = ["heater_generic chamber", "temperature_fan chamber", "temperature_sensor chamber"]
+CHAMBER_KINDS = ("heater_generic ", "temperature_fan ", "temperature_sensor ")  # preference order
+CHAMBER_WORDS = ("chamber", "enclosure")
+
+
+def find_chamber(objects):
+    """Chamber temperature object, or None when the printer has none (then no Chamber reading is shown at all).
+    Standard names first, then custom names containing 'chamber'/'enclosure' ('temperature_sensor Chamber_Temp',
+    'heater_generic enclosure_heater'); a heater beats a fan beats a plain sensor."""
+    exact = next((c for c in CHAMBER_CANDIDATES if c in objects), None)
+    if exact:
+        return exact
+    for kind in CHAMBER_KINDS:
+        named = sorted(o for o in objects if o.startswith(kind) and any(w in o[len(kind):].lower() for w in CHAMBER_WORDS))
+        if named:
+            return named[0]
+    return None
 DB_NAMESPACE = "nexus_screen"
 TOOL_META_KEY = "toolheads"
 
@@ -117,7 +133,7 @@ def active_extruder(status, tools=None):
     return name if name and tool_ext == name else None
 
 
-def normalise(status, chamber_obj, tool_meta=None):
+def normalise(status, chamber_obj, tool_meta=None, pin_cfg=None):
     """Moonraker status dict -> the flat dict the screens consume.
 
     States: Klipper itself not ready (shutdown, startup, disconnected) is "error" — only recovery actions are
@@ -145,10 +161,11 @@ def normalise(status, chamber_obj, tool_meta=None):
     chamber_heater = None
     if chamber_obj:
         ch = status.get(chamber_obj, {})
-        chamber = (ch.get("temperature", 0.0), ch.get("target"))
+        # present but not reporting yet (no temperature field): keep the slot with "--" instead of hiding it
+        chamber = (ch.get("temperature"), ch.get("target"))
         if chamber_obj.startswith("heater_generic "):
             chamber_heater = devices.heater_name(chamber_obj)
-            heaters[chamber_heater] = chamber
+            heaters[chamber_heater] = (chamber[0] or 0.0, chamber[1] or 0.0)
     info = ps.get("info") or {}
     layer = None
     if info.get("total_layer"):
@@ -165,6 +182,7 @@ def normalise(status, chamber_obj, tool_meta=None):
         "active_extruder": active,
         "bed": (bed.get("temperature", 0.0), bed.get("target", 0.0)),
         "chamber": chamber,
+        "chamber_present": bool(chamber_obj),  # False: the printer has no chamber sensor -> no Chamber slot
         "layer": layer,
         "klipper_busy": (status.get("idle_timeout") or {}).get("state") == "Printing",  # commands executing
         "print_stats": {"print_duration": ps.get("print_duration", 0.0), "total_duration": ps.get("total_duration", 0.0),
@@ -173,7 +191,7 @@ def normalise(status, chamber_obj, tool_meta=None):
         "heaters": heaters,
         "chamber_heater": chamber_heater,
         "fans": devices.parse_fans(status),
-        "lights": devices.parse_lights(status),
+        "lights": devices.parse_lights(status, pin_cfg),
         "toolhead": devices.parse_toolhead(status),
         "extruder": {"pa": ext.get("pressure_advance"), "can_extrude": bool(ext.get("can_extrude")),
                      "velocity": abs((status.get("motion_report") or {}).get("live_extruder_velocity") or 0.0),
@@ -209,6 +227,7 @@ class MoonrakerClient(QObject):
         self._caps_timer.timeout.connect(self._retry_capabilities)
         self._caps_backoff = CAPS_RETRY_MS
         self._has_toolchanger = False
+        self._pin_cfg = {}  # light output_pins: pwm / scale from configfile
         self._link = None  # last logged connection state: "up" / "down"
         # False while status polls fail: ordinary commands are refused. Deliberately separate from _last so a
         # single failed/timed-out poll can never block EMERGENCY_STOP (it only needs command mode + a printer
@@ -290,7 +309,7 @@ class MoonrakerClient(QObject):
 
     def _on_objects(self, result):
         objects = set(result.get("objects", []))
-        self._chamber = next((c for c in CHAMBER_CANDIDATES if c in objects), None)
+        self._chamber = find_chamber(objects)
         names = [o for o in BASE_OBJECTS if o in objects or o == "webhooks"]
         names += [self._chamber] if self._chamber else []
         names += sorted(o for o in objects if is_extruder(o) and o != "extruder")
@@ -315,7 +334,7 @@ class MoonrakerClient(QObject):
         if klippy == "ready" and self._klippy_state not in (None, "ready"):
             self._query = None  # Klipper (re)started: re-read objects and configuration (kinematics, limits…)
         self._klippy_state = klippy
-        data = normalise(self._status, self._chamber, self._tool_meta)
+        data = normalise(self._status, self._chamber, self._tool_meta, self._pin_cfg)
         started = data["state"] == "printing" and self._last.get("state") not in ("printing", "paused")
         if data["filename"] != self._meta_for or started:  # new file, or a new print of the same name
             self._meta_for = data["filename"]
@@ -429,6 +448,7 @@ class MoonrakerClient(QObject):
         def on_config(result):
             settings = result["status"]["configfile"]["settings"]
             self._screw_names = devices.screw_names(settings)
+            self._pin_cfg = devices.pin_config(settings)
             self._config = {"macros": devices.parse_macros(settings), "settings_summary": devices.config_summary(settings)}
             self._extruder_cfgs = {name: {"min_extrude_temp": float(cfg.get("min_extrude_temp", 170)),
                                           "max_chunk": float(cfg.get("max_extrude_only_distance", 50)),
@@ -544,6 +564,12 @@ class MoonrakerClient(QObject):
             return 0 < params.get("seconds", 0) and "moves" in params
         if key == "console":
             return bool(str(params.get("script", "")).strip())
+        if key == "set_pin":  # only detected light pins, value within 0..scale, on/off pins only 0 or full
+            cfg = self._pin_cfg.get(params.get("pin"))
+            if cfg is None:
+                return False
+            v, full = float(params.get("value", -1)), cfg["scale"]
+            return 0 <= v <= full + 1e-9 and (cfg["pwm"] or v in (0.0, full))
         if key == "macro":
             return str(params.get("name", "")).upper() in self._registered
         if key == "preheat":

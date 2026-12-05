@@ -170,18 +170,24 @@ class TemperaturesCard(QWidget):
         super().__init__(parent)
         self._vals = {}
         self._active = "extruder"
+        self._chamber_present = True
 
     def _tile_rect(self, i):
         pad, gap = 10, 6
         top = HEADER_H + 8
-        tile_w = (self.width() - 2 * pad - 2 * gap) / 3
+        n = len(self.tiles())
+        tile_w = (self.width() - 2 * pad - (n - 1) * gap) / n
         return QRectF(pad + i * (tile_w + gap), top, tile_w, self.height() - top - pad)
+
+    def tiles(self):
+        """Nozzle and Bed always; Chamber only when the printer has a chamber sensor."""
+        return [t for t in self.TILES if t[0] != "chamber" or self._chamber_present]
 
     def mouseReleaseEvent(self, e):
         if e.position().y() < HEADER_H:
             self.open_requested.emit()
             return
-        for i, (key, *_) in enumerate(self.TILES):
+        for i, (key, *_) in enumerate(self.tiles()):
             if key in self.EDITABLE and self._tile_rect(i).contains(e.position()):
                 heater = self._active if key == "nozzle" else self.EDITABLE[key]
                 if heater:  # tool changer with no tool mounted: nothing to edit
@@ -189,12 +195,13 @@ class TemperaturesCard(QWidget):
 
     def set_data(self, data):
         self._active = data.get("active_extruder", "extruder")  # the mounted tool's extruder
+        present = bool(data.get("chamber_present", data.get("chamber") is not None))
         vals = {}
         for key, *_ in self.TILES:
             t = data.get(key)
-            vals[key] = None if t is None else (round(t[0]), None if t[1] is None else round(t[1]))
-        if vals != self._vals:
-            self._vals = vals
+            vals[key] = None if t is None else (None if t[0] is None else round(t[0]), None if t[1] is None else round(t[1]))
+        if vals != self._vals or present != self._chamber_present:
+            self._vals, self._chamber_present = vals, present
             self.update()
 
     def paintEvent(self, _):
@@ -203,7 +210,7 @@ class TemperaturesCard(QWidget):
         w, h = self.width(), self.height()
         paint_panel(p, QRectF(0, 0, w, h))
         _header(p, w, "Temperatures")
-        for i, (key, label, icon, red) in enumerate(self.TILES):
+        for i, (key, label, icon, red) in enumerate(self.tiles()):
             t = self._tile_rect(i)
             paint_panel(p, t, 6, top=QColor(22, 25, 29), bottom=QColor(14, 16, 19), border=QColor(40, 44, 50))
             colour = QColor(255, 44, 34) if red else QColor(theme.FG_SOFT)
@@ -216,7 +223,7 @@ class TemperaturesCard(QWidget):
             p.setPen(theme.DIM)
             p.drawText(QRectF(col.x() - 8, cy - 31, col.width() + 16, 16), Qt.AlignmentFlag.AlignCenter, label)
             p.setPen(theme.FG)
-            number = "--" if val is None else str(val[0])
+            number = "--" if val is None or val[0] is None else str(val[0])
             size = 31
             while size > 22 and degree_width(theme.font(size, QFont.Weight.Bold), number) > col.width() - 6:
                 size -= 1
@@ -309,8 +316,13 @@ class AddonsCard(QWidget):
 
     def set_data(self, data):
         sc, bt = data.get("stealthchanger"), data.get("boxturtle")
+        heaters = data.get("heaters") or {}
+
+        def tool_temp(tool):  # (rounded current, heating?) of that tool's own extruder, None if not reported
+            t = heaters.get(tool.get("extruder"))
+            return None if not t or t[0] is None else (round(t[0]), bool(t[1]))
         view = (
-            None if not sc else (tuple(sc["tools"]), sc.get("active")),
+            None if not sc else (tuple(sc["tools"]), sc.get("active"), tuple(tool_temp(t) for t in sc.get("details") or [])),
             None if not bt else tuple((l["name"], l["color"], l.get("loaded", True)) for l in bt["lanes"]),
         )
         if view != self._view:
@@ -353,7 +365,7 @@ class AddonsCard(QWidget):
         p.setPen(theme.FG)
         p.drawText(QRectF(r.x() + 28, r.y() + 2, r.width() - 28, 20), Qt.AlignmentFlag.AlignVCenter, title)
 
-    def _paint_stealthchanger(self, p, r, tools, active, th=52, scale=1.0):
+    def _paint_stealthchanger(self, p, r, tools, active, temps=(), th=52, scale=1.0):
         self._section_title(p, r, icons.wrench, "StealthChanger")
         n = len(tools)
         if n == 0:
@@ -375,8 +387,17 @@ class AddonsCard(QWidget):
             icons.toolhead(p, QRectF(col_cx - 8, t.y() + 7, 16, 21), colour)
             p.setFont(theme.font(theme.CAPTION, QFont.Weight.DemiBold))
             p.setPen(QColor(255, 70, 58) if on else theme.DIM)
-            p.drawText(QRectF(col_cx - pitch / 2, t.bottom() - 18, pitch, 14),
-                       Qt.AlignmentFlag.AlignCenter, f"T{i}")
+            # each tool's own nozzle temperature beside its name ("T2 · 215°"); narrow columns keep the name only
+            temp = temps[i] if i < len(temps) else None
+            name = tools[i] if i < len(tools) else f"T{i}"
+            label = name
+            if temp is not None:
+                full = f"{name} {temp[0]}°"
+                if QFontMetricsF(p.font()).horizontalAdvance(full) <= pitch - 2:
+                    label = full
+                if temp[1] and not on:
+                    p.setPen(theme.AMBER)  # a docked tool that is heating stands out
+            p.drawText(QRectF(col_cx - pitch / 2, t.bottom() - 18, pitch, 14), Qt.AlignmentFlag.AlignCenter, label)
 
     def _paint_boxturtle(self, p, r, lanes, th=52):
         self._section_title(p, r, icons.spool, "BoxTurtle")

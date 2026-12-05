@@ -29,9 +29,12 @@ def available_heaters(data):
     (card, heater, label, icon, colour): `card` is the HEATERS slot, `heater` the Klipper heater name."""
     out = []
     for key, label, icon, colour in HEATERS:
-        if key == "chamber" and data.get("chamber_heater") != "chamber":
-            continue
-        heater = data.get("active_extruder", "extruder") if key == "extruder" else key
+        if key == "chamber":
+            heater = data.get("chamber_heater")  # 'chamber', or a custom heater_generic name; None: not a heater
+            if not heater:
+                continue
+        else:
+            heater = data.get("active_extruder", "extruder") if key == "extruder" else key
         if heater and heater in (data.get("heaters") or {}):
             out.append((key, heater, nozzle_label(data, heater) if key == "extruder" else label, icon, colour))
     return out

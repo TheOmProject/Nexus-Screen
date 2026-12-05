@@ -250,7 +250,7 @@ class SimulatedSource(QObject):
         bt, sc = d.get("boxturtle"), d.get("stealthchanger")
         th = d["toolhead"]
         fan = next((f for f in d["fans"] if f["param"] == params.get("fan")), None)
-        light = next((l for l in d["lights"] if l["led"] == params.get("led")), None)
+        light = next((l for l in d["lights"] if (l.get("led") or l.get("pin")) in (params.get("led"), params.get("pin"))), None)
         lane = next((l for l in (bt or {}).get("lanes", []) if l["id"] == params.get("lane")), None)
         if key in ("console", "macro"):
             text = params.get("script") or params.get("name")
@@ -270,6 +270,9 @@ class SimulatedSource(QObject):
             fan["speed"] = params["speed"]
         elif key == "set_led" and light:
             light["color"] = (params["r"], params["g"], params["b"])
+        elif key == "set_pin" and light:
+            v = params["value"] / light.get("scale", 1.0)
+            light["color"] = (v, v, v)
         elif key == "jog":
             i = "XYZ".index(params["axis"])
             th["pos"][i] = min(th["max"][i], max(th["min"][i], th["pos"][i] + params["distance"]))

@@ -75,10 +75,14 @@ sudo systemctl restart nexus-screen
 
 To return to the update branch later: `git checkout main && git pull --ff-only`.
 
+## Chamber, lighting and per-tool temperatures
+
+- The Chamber reading appears only when the printer has a chamber sensor (custom names such as
+  `temperature_sensor Chamber_Temp` are recognised).
+- Lights on output_pins (for example a chamber `caselight` on a MOSFET) appear in Lighting with brightness
+  (PWM) or on/off control.
+- Home shows each tool's own temperature in the StealthChanger section.
+
 ## Known issues (open)
 
-- **Chamber shown without a chamber sensor.** On a printer with no chamber heater/sensor the top bar and
-  the Home Temperatures card still show a Chamber reading slot (`C --°`). Detection should hide it when no
-  `heater_generic chamber` / `temperature_fan chamber` / `temperature_sensor chamber` object exists.
-- **Per-tool temperatures.** On tool changers only the mounted tool's nozzle temperature is shown on Home,
-  Temperature and the top bar; each tool's own extruder temperature should be visible (e.g. T0–T4).
+- None of the issues recorded during the StealthChanger validation remain open.

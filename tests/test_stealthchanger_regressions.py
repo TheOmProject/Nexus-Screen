@@ -79,6 +79,9 @@ class FakePrinter:
         self.naming = naming  # "object": tool_names ["tool T0"…] (current klipper-toolchanger); "bare": ["T0"…]
         self.extruder_map = extruder_map  # tool index -> extruder object (default: tool i -> i-th extruder)
         self.toolhead_extruder = None  # set to model Klipper keeping the last extruder after a tool is parked
+        self.extra = {}            # extra objects -> status (chamber sensor variants, …)
+        self.extra_settings = {}
+        self.pin_values = {"caselight": 1.0, "beeper": 0.0}
         self.tc_status = "ready"
         self.extruders = ["extruder"] + [f"extruder{i}" for i in range(1, max(tools, 1))]
         self.webhooks = ("ready", "Printer is ready")
@@ -98,13 +101,14 @@ class FakePrinter:
                 "idle_timeout", "heater_bed", "configfile", "gcode_macro PRINT_START", "probe"] + self.extruders
         if self.tools:  # as reported by the StealthChanger printer (anonymised)
             objs += ["toolchanger", "tool_probe_endstop", "quad_gantry_level", "controller_fan controller_fan",
-                     "heater_fan exhaust_fan", "output_pin caselight", "gcode_macro T0", "gcode_macro LOAD_FILAMENT"]
+                     "heater_fan exhaust_fan", "output_pin caselight", "output_pin beeper", "gcode_macro T0",
+                     "gcode_macro LOAD_FILAMENT"]
             for i in range(self.tools):
                 objs += [f"tool T{i}", f"heater_fan T{i}_hotend_fan", f"fan_generic T{i}_part_fan", f"neopixel T{i}",
                          f"tmc2209 {self.extruders[i]}"]
         else:
             objs += ["fan", "heater_fan hotend_fan", "bed_mesh"]
-        return objs
+        return objs + list(self.extra)
 
     def tool_extruder(self, i):
         return (self.extruder_map or {}).get(i, self.extruders[i])
@@ -145,6 +149,10 @@ class FakePrinter:
                     "gcode_x_offset": 0.0, "gcode_y_offset": 0.0, "gcode_z_offset": 0.0, "params_park_x": 10.0 + 85 * i}
         if name.startswith("neopixel "):
             return {"color_data": [[0.0, 0.0, 0.0, 0.0]]}
+        if name.startswith("output_pin "):
+            return {"value": self.pin_values.get(name[11:], 0.0)}
+        if name in self.extra:
+            return self.extra[name]
         if name == "gcode_move":
             return {"homing_origin": [0, 0, 0, 0], "gcode_position": [10, 10, 10, 0], "extrude_factor": 1.0}
         if name == "idle_timeout":
@@ -159,6 +167,9 @@ class FakePrinter:
         for i, e in enumerate(self.extruders):
             s[e] = {"min_temp": 0, "max_temp": 300 - 10 * i, "min_extrude_temp": 170 + i,
                     "max_extrude_only_distance": 100 + i, "max_extrude_only_velocity": 20}
+        s.update(self.extra_settings)
+        s["output_pin caselight"] = {"pin": "PE6", "pwm": True, "value": 1.0, "scale": 1.0}
+        s["output_pin beeper"] = {"pin": "PA8", "pwm": False}
         if self.tools:
             s["toolchanger"] = {}
             for i in range(self.tools):
@@ -169,7 +180,7 @@ class FakePrinter:
     def gcode_help(self):
         cmds = {c: "" for c in ("SET_HEATER_TEMPERATURE", "TURN_OFF_HEATERS", "PID_CALIBRATE", "SAVE_CONFIG",
                                 "SET_FAN_SPEED", "SET_GCODE_OFFSET", "FIRMWARE_RESTART", "PRINT_START",
-                                "SET_PRESSURE_ADVANCE", "RESTORE_GCODE_STATE", "SAVE_GCODE_STATE")}
+                                "SET_PRESSURE_ADVANCE", "RESTORE_GCODE_STATE", "SAVE_GCODE_STATE", "SET_PIN")}
         if self.tools:  # the reported printer has SELECT_TOOL / INITIALIZE_TOOLCHANGER but no UNSELECT_TOOL
             cmds.update({c: "" for c in ("SELECT_TOOL", "INITIALIZE_TOOLCHANGER", "SET_TOOL_TEMPERATURE",
                                          "SET_LED", "LOAD_FILAMENT", "UNLOAD_FILAMENT", "T0", "T1")})
@@ -307,7 +318,7 @@ check(any("HEATER=extruder TARGET=220" in s and "HEATER=heater_bed TARGET=60" in
 check(win.temperature_screen.cards["extruder"].label == "Nozzle", "conventional: card labelled 'Nozzle'")
 conv.temps["extruder"] = [182.0, 220.0]
 check(wait_until(lambda: win.home.temps._vals.get("nozzle") == (182, 220)), "temperature update reaches Home")
-check(wait_until(lambda: win._root.topbar._temps[0] == 182), "temperature update reaches the top bar")
+check(wait_until(lambda: win._root.topbar._temps[0] == ("N", 182)), "temperature update reaches the top bar")
 win.control.set_data(win._data, True)
 check(win.control.notice is None, "conventional + commands: Control shows no warning")
 capture(win, "01-conventional-temperature")
@@ -416,7 +427,8 @@ check(not win.can("tool_park") and win.can("tool_select") and win.can("tc_initia
 fans = {f["id"]: f["kind"] for f in d["fans"]}
 check(fans.get("fan_generic T1_part_fan") == "generic" and "fan" not in fans and fans.get("controller_fan controller_fan") == "auto",
       "per-tool part fans are generic fans; no [fan] -> no M106 card")
-check(len(d["lights"]) == 5, "per-tool neopixels listed")
+check(len(d["lights"]) == 6 and any(l["id"] == "output_pin caselight" for l in d["lights"]),
+      f"per-tool neopixels and the caselight pin listed ({[l['id'] for l in d['lights']]})")
 check(d["macros"].get("PRINT_START") is not None, "macros read from the real-style config")
 win.open_addon("stealthchanger"); wait(120)
 check(win.stack.currentWidget() is win.sc_dashboard, "StealthChanger dashboard opens")
@@ -546,6 +558,90 @@ check(not win._data.get("capabilities_ready") or cp.config_queries >= 3, "caps: 
 check(wait_until(lambda: win._data.get("capabilities_ready"), 10000), "caps: configfile retried until it answers")
 check(cp.config_queries >= 3 and "extruder4" in win._data["limits"], f"caps: limits loaded after {cp.config_queries} tries")
 check(win.can("set_heater") and win.can("preheat"), "caps: heater controls usable after the retry")
+close(srv, win)
+
+# ── 9. chamber sensor, output_pin lights, per-tool temperatures ──────────────
+client_mod.CAPS_RETRY_MS = 2000
+from nexus.moonraker import devices as dev  # noqa: E402
+from nexus.moonraker.client import find_chamber  # noqa: E402
+from nexus.screens.lighting import light_command  # noqa: E402
+
+check(find_chamber({"extruder", "heater_bed"}) is None, "no chamber object -> no chamber")
+check(find_chamber({"temperature_sensor chamber", "temperature_sensor Chamber_Temp"}) == "temperature_sensor chamber",
+      "standard chamber name preferred")
+check(find_chamber({"temperature_sensor Chamber_Temp"}) == "temperature_sensor Chamber_Temp", "custom name 'Chamber_Temp' found")
+check(find_chamber({"temperature_sensor enclosure", "heater_generic enclosure_heater"}) == "heater_generic enclosure_heater",
+      "custom names: a heater beats a sensor")
+check(find_chamber({"temperature_sensor raspberry_pi", "temperature_sensor mcu_temp"}) is None,
+      "unrelated sensors (pi, mcu) are not a chamber")
+for name, want in (("caselight", True), ("chamber_light", True), ("Case_Lights", True), ("led_strip", True),
+                   ("light_bar", True), ("beeper", False), ("fan_relay", False), ("heater_enable", False),
+                   ("ps_on", False), ("status_led", False), ("led_power", False)):
+    check(dev.is_light_pin(f"output_pin {name}") is want, f"output_pin {name}: light={want}")
+pins = dev.pin_config({"output_pin caselight": {"pwm": True, "scale": 1.0}, "output_pin beeper": {"pwm": False},
+                       "output_pin lamp": {"pwm": False, "scale": 10.0}})
+check(set(pins) == {"caselight", "lamp"}, f"pin config only for light pins ({pins})")
+lights = dev.parse_lights({"output_pin caselight": {"value": 0.5}, "output_pin lamp": {"value": 1.0},
+                           "output_pin beeper": {"value": 1.0}, "neopixel T0": {"color_data": [[1, 0, 0, 0]]}}, pins)
+by = {l["id"]: l for l in lights}
+check(set(by) == {"output_pin caselight", "output_pin lamp", "neopixel T0"}, "lights: LEDs + light pins, no beeper")
+check(by["output_pin caselight"]["kind"] == "pin" and by["output_pin caselight"]["pwm"] and by["output_pin caselight"]["color"][0] == 0.5,
+      "caselight: PWM pin light at 50 %")
+check(light_command(by["output_pin caselight"], (1, 1, 1), 0.3) == ("set_pin", {"pin": "caselight", "value": 0.3}),
+      "PWM pin light dims with SET_PIN")
+check(light_command(by["output_pin lamp"], (1, 1, 1), 0.3) == ("set_pin", {"pin": "lamp", "value": 10.0}),
+      "on/off pin light: any brightness = full scale (no fake dimming)")
+check(light_command(by["neopixel T0"], (1, 0, 0), 0.5)[0] == "set_led", "LEDs still use SET_LED")
+
+# live: StealthChanger without chamber sensor, with caselight
+cl = FakePrinter(tools=5)
+srv, src, win, ok = session(cl)
+check(ok and win._data["chamber_present"] is False and win._data["chamber"] is None, "no chamber sensor reported as absent")
+check([t for t, _ in win._root.topbar._temps] == ["N", "B"], f"top bar: no 'C' slot without a chamber ({win._root.topbar._temps})")
+win._reset_to(win.home); wait(50)
+check([t[0] for t in win.home.temps.tiles()] == ["nozzle", "bed"], "Home: Nozzle and Bed only, no empty Chamber tile")
+capture(win, "11-home-no-chamber-per-tool-temps")
+check(src._valid("set_pin", {"pin": "caselight", "value": 0.4}), "SET_PIN accepted for the detected caselight")
+check(not src._valid("set_pin", {"pin": "beeper", "value": 1.0}), "SET_PIN refused for a pin that is not a light")
+check(not src._valid("set_pin", {"pin": "caselight", "value": 1.5}), "SET_PIN refused above the pin's scale")
+win.push(win.lighting_screen); wait(80)
+cards = [c for c in win.lighting_screen.cards if c.isVisible()]
+pin_card = next((c for c in win.lighting_screen.cards if c.light and c.light["id"] == "output_pin caselight"), None)
+if pin_card is None:  # caselight may be on the second page (6 lights, 4 per page)
+    win.lighting_screen.next.click(); wait(80)
+    pin_card = next((c for c in win.lighting_screen.cards if c.isVisible() and c.light and c.light["id"] == "output_pin caselight"), None)
+check(pin_card is not None, "Lighting shows the chamber caselight")
+if pin_card:
+    check(not any(d.isVisible() for d in pin_card.dots) and not pin_card.custom.isVisible(), "caselight card: no colour controls")
+    n = len(cl.scripts)
+    pin_card._step(-1); wait(900)
+    check(any(s_.startswith("SET_PIN PIN=caselight VALUE=0.900") for s_ in cl.scripts[n:]),
+          f"caselight dims independently with SET_PIN ({cl.scripts[n:]})")
+    capture(win, "12-lighting-caselight")
+# per-tool temperatures on Home
+cl.temps["extruder2"] = [212.0, 215.0]
+win._reset_to(win.home)
+check(wait_until(lambda: win.home.addons._view and win.home.addons._view[0][2][2] == (212, True)),
+      "Home: each tool's own temperature (T2 heating) is shown")
+check(len(win.home.addons._view[0][2]) == 5, "one temperature per detected tool (5)")
+capture(win, "13-home-tool-heating")
+close(srv, win)
+
+# live: two-tool changer with a custom-named chamber sensor; one not reporting yet
+two = FakePrinter(tools=2)
+two.extra = {"temperature_sensor Chamber_Temp": {"temperature": 41.6}}
+srv, src, win, ok = session(two)
+check(ok and win._data["chamber_present"] and win._data["chamber"][0] == 41.6, "custom-named chamber sensor read (41.6 °C)")
+check([t for t, _ in win._root.topbar._temps] == ["N", "B", "C"] and win._root.topbar._temps[2][1] == 42, "top bar shows C 42")
+check(len(win.home.addons._view[0][2]) == 2, "two tools -> two tool temperatures (count detected, not assumed)")
+close(srv, win)
+lag = FakePrinter(tools=0)
+lag.extra = {"temperature_sensor chamber": {}}  # present, no reading yet
+srv, src, win, ok = session(lag)
+check(ok and win._data["chamber_present"] and win._data["chamber"] == (None, None),
+      "chamber present but not reporting: kept as '--', not treated as missing")
+check(win._root.topbar._temps[-1] == ("C", None), "top bar keeps 'C --' for a silent sensor")
+check(win.home.addons._view is None or not win.home.addons.has_content(), "conventional printer: no tool-changer section")
 close(srv, win)
 
 # ── 8. Qt warnings ────────────────────────────────────────────────────────────

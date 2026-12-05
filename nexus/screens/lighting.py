@@ -1,5 +1,6 @@
-"""Lighting — one card per LED object (neopixel/dotstar/led/pca*) Klipper reports:
-on/off, brightness, colour; presets set every light's brightness."""
+"""Lighting — one card per light Klipper reports: LED objects (neopixel/dotstar/led/pca*: on/off, brightness,
+colour) and lights on output_pins (e.g. a chamber/case light on a MOSFET: brightness if PWM, else on/off);
+presets set every light's brightness."""
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PyQt6.QtWidgets import QAbstractButton
@@ -36,6 +37,19 @@ def hex_rgb(hx):
 def led_params(light, base, brightness):
     r, g, b = (round(c * brightness, 3) for c in base)
     return {"led": light["led"], "r": r, "g": g, "b": b}
+
+
+def is_pin(light):
+    return (light or {}).get("kind") == "pin"
+
+
+def light_command(light, base, brightness):
+    """(operation, params) setting `light` to `brightness` 0..1: SET_LED for LEDs, SET_PIN for output_pin lights
+    (PWM: scaled value; on/off pins: 0 or full scale)."""
+    if is_pin(light):
+        level = brightness if light["pwm"] else (1.0 if brightness > 0.001 else 0.0)
+        return "set_pin", {"pin": light["pin"], "value": round(level * light["scale"], 3)}
+    return "set_led", led_params(light, base, brightness)
 
 
 class ColourDot(QAbstractButton):
@@ -98,23 +112,28 @@ class LightCard(Panel):
             if level > 0:
                 self.base, self.last_level = base, level
             self.level = level
-        ok = self.ctl.can("set_led", data)
+        ok = self.ctl.can("set_pin" if is_pin(light) else "set_led", data)
         self._sync(ok)
 
     def _sync(self, ok):
+        pin = is_pin(self.light)
+        dim = ok and (not pin or self.light["pwm"])  # on/off pins have no brightness steps
         self.toggle.setChecked(self.level > 0.001)
         self.toggle.setEnabled(ok)
         self.gauge.set_value(self.level, QColor.fromRgbF(*self.base) if self.base != (1.0, 1.0, 1.0) else None)
-        self.stepper.set(f"{round(self.level * 100)}%", ok, self.level > 0.001, self.level < 0.999)
-        for d in self.dots:
+        self.stepper.set(f"{round(self.level * 100)}%", dim, self.level > 0.001, self.level < 0.999)
+        for d in self.dots:  # colour only exists on LEDs
+            d.setVisible(not pin)
             d.selected = QColor(d.hx).name() == QColor.fromRgbF(*self.base).name()
             d.setEnabled(ok)
             d.update()
+        self.custom.setVisible(not pin)
         self.custom.setEnabled(ok)
         self.update()
 
     def _send(self):
-        self.debounce(lambda prm: self.ctl.run("set_led", **prm), led_params(self.light, self.base, self.level))
+        op, prm = light_command(self.light, self.base, self.level)
+        self.debounce(lambda kw: self.ctl.run(op, **kw), prm)
         self._sync(True)
 
     def _step(self, d):
@@ -188,7 +207,7 @@ class LightingScreen(SubScreen):
     def _preset(self, level):
         items = []
         for light in self._data.get("lights", []):
-            items.append(("set_led", led_params(light, split(light["color"])[0], level)))
+            items.append(light_command(light, split(light["color"])[0], level))
         self.ctl.run_batch(items)
 
     def set_data(self, data):
@@ -213,6 +232,7 @@ class LightingScreen(SubScreen):
                 card.show()
             else:
                 card.hide()
-        ok = bool(lights) and self.ctl.can("set_led", data)
+        ops = {"set_pin" if is_pin(l) else "set_led" for l in lights}
+        ok = bool(lights) and all(self.ctl.can(op, data) for op in ops)
         for b in self.preset_btns:
             b.setEnabled(ok)

@@ -21,6 +21,16 @@ controls with no explanation, and readings that did not match the tool in use.
   and its last frame stayed on screen (linuxfb repaints only changed regions). Both players are now
   recognised; a player that ignores `ready` for 2 s is stopped and the window shown; the UI is fully
   repainted after a splash, including one that starts while the UI is already visible.
+- **Chamber shown on printers without a chamber sensor.** The top bar and Home showed an empty Chamber
+  slot. It is now shown only when a chamber object exists; besides the standard names, custom names containing
+  "chamber"/"enclosure" are recognised (a heater is preferred over a fan over a plain sensor). A sensor that
+  exists but is not reporting yet keeps its slot with "--".
+- **Chamber/case lights on an output_pin were missing from Lighting.** output_pins whose name says they are a
+  light (caselight, chamber_light, lamp, led_strip…) are listed with their own card: brightness via SET_PIN
+  when PWM, on/off otherwise. Other output_pins (beeper, relays, power…) are never offered; SET_PIN is only
+  accepted for detected light pins and within their scale.
+- **Per-tool temperatures on Home.** On tool changers each tool shows its own nozzle temperature next to its
+  name (a docked tool that is heating is highlighted); the tool count comes from the printer.
 - **A failed print was treated as a Klipper failure.** `print_stats.state == "error"` (e.g. a
   tool-changer macro aborting the job, "Tool not detected … Aborting the print") was mapped to the
   Klipper `error` state: the "Error Detected — Klipper reported an error" dialog offered *Restart

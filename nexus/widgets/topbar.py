@@ -37,7 +37,7 @@ class TopBar:
         self.boxed = False
         self._state = "offline"
         self._read_only = False
-        self._temps = (None, None, None)
+        self._temps = (("N", None), ("B", None), ("C", None))
         self._clock = datetime.now().strftime("%H:%M")
         self._timer = QTimer(owner)
         self._timer.setSingleShot(True)
@@ -58,8 +58,11 @@ class TopBar:
     def set_data(self, data, read_only=False):
         state = data["state"] if data.get("connected") else "offline"
         read_only = bool(read_only and data.get("connected"))
-        temps = tuple(None if t is None else round(t[0]) for t in
-                      (data.get("nozzle"), data.get("bed"), data.get("chamber")))
+        # N / B always; C only when the printer has a chamber sensor ("--" while it is not reporting)
+        shown = [("N", data.get("nozzle")), ("B", data.get("bed"))]
+        if data.get("chamber_present", data.get("chamber") is not None):
+            shown.append(("C", data.get("chamber")))
+        temps = tuple((tag, None if t is None or t[0] is None else round(t[0])) for tag, t in shown)
         if (state, temps, read_only) != (self._state, self._temps, self._read_only):
             self._state, self._temps, self._read_only = state, temps, read_only
             self._owner.update(self.rect.toRect())
@@ -79,7 +82,7 @@ class TopBar:
         sep_x = int(clock_r.left()) - sx(4)
         temps = []
         right = sep_x - sx(14)
-        for tag, val in reversed(list(zip("NBC", self._temps))):
+        for tag, val in reversed(self._temps):
             text = f"{tag} {'--' if val is None else val}"
             tw = degree_width(tf, text)
             temps.append((QRectF(right - tw, r.top(), tw, r.height()), text))
