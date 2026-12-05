@@ -24,6 +24,24 @@ CALIBRATION = [("z_offset", "Z Offset", "Nozzle-to-bed distance", icons.z_arrows
                ("calibrate", "Calibrate", "All calibration tools", icons.crosshair)]
 
 
+SUBTITLE = "Motion, temperature, fans, lighting and calibration"
+
+
+def control_notice(data, commands_enabled):
+    """Why controls inside these screens may be greyed out, or None when they follow the printer state.
+    Keeps three different situations apart: no link to Moonraker, commands switched off on purpose
+    (view-only install), and Klipper not ready (only recovery actions)."""
+    if not data.get("connected"):
+        return "Disconnected from Moonraker — controls return automatically when it answers"
+    if not commands_enabled:
+        return "View-only mode — printer commands are disabled on this screen"
+    if data.get("state") == "error":
+        return "Klipper is not ready — only recovery actions are available"
+    if data.get("capabilities_ready") is False:
+        return "Reading printer capabilities…"
+    return None
+
+
 class ControlPage(QWidget):
     """Main page: keeps the sidebar (Control active) and the flat top bar."""
     section = "control"
@@ -31,6 +49,8 @@ class ControlPage(QWidget):
 
     def __init__(self, available, parent=None):
         super().__init__(parent)
+        self.notice = None
+        self._commands = True
         self.tiles = {}
         for key, title, sub, icon in CONTROL + CALIBRATION:
             t = ActionTile(icon, title, sub, parent=self)
@@ -40,6 +60,15 @@ class ControlPage(QWidget):
         place_buttons([self.tiles[k] for k, *_ in CONTROL], QRectF(cx(8), sy(82), cx(704), sy(180)), 4, 0)
         place_buttons([self.tiles[k] for k, *_ in CALIBRATION], QRectF(cx(8), sy(300), cx(704), sy(90)), 4, 0)
 
+    def set_data(self, data, commands_enabled=None):
+        # the main window passes the command mode; generic refreshes (current screen) keep the last one
+        if commands_enabled is not None:
+            self._commands = commands_enabled
+        notice = control_notice(data, self._commands)
+        if notice != self.notice:
+            self.notice = notice
+            self.update()
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -47,9 +76,9 @@ class ControlPage(QWidget):
         p.setPen(theme.FG)
         p.drawText(QRectF(sx(14), sy(6), sx(500), sy(34)), Qt.AlignmentFlag.AlignVCenter, "Control")
         p.setFont(theme.font(theme.SUBTITLE, QFont.Weight.Medium))
+        p.setPen(theme.AMBER if self.notice else theme.DIM)
+        p.drawText(QRectF(sx(15), sy(37), cx(700), sy(18)), Qt.AlignmentFlag.AlignVCenter, self.notice or SUBTITLE)
         p.setPen(theme.DIM)
-        p.drawText(QRectF(sx(15), sy(37), sx(500), sy(18)), Qt.AlignmentFlag.AlignVCenter,
-                   "Motion, temperature, fans, lighting and calibration")
         p.setFont(theme.font(theme.CAPS, QFont.Weight.DemiBold, 0.6))
         for y, label in ((sy(64), "CONTROLS"), (sy(282), "CALIBRATION")):
             p.drawText(QRectF(sx(15), y, sx(300), sy(18)), Qt.AlignmentFlag.AlignVCenter, label)

@@ -13,7 +13,7 @@ import functools
 COMMANDS = {
     # Klipper core — temperatures
     "set_heater":    "SET_HEATER_TEMPERATURE HEATER={heater} TARGET={target:g}",
-    "preheat":       "SET_HEATER_TEMPERATURE HEATER=extruder TARGET={nozzle:g}\n"
+    "preheat":       "SET_HEATER_TEMPERATURE HEATER={extruder} TARGET={nozzle:g}\n"
                      "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET={bed:g}",
     "heaters_off":   "TURN_OFF_HEATERS",
     "pid_tune":      "PID_CALIBRATE HEATER={heater} TARGET={target:g}",
@@ -89,7 +89,8 @@ API_IDLE = {"print_start", "timelapse_render"}
 API_NOT_PRINTING = {"klipper_restart", "service_restart", "host_reboot", "host_shutdown", "update_refresh",
                     "file_delete", "file_move"}
 API_RECOVERY = {"klipper_restart", "service_restart", "host_reboot", "host_shutdown"}
-IDLE_STATES = ("standby", "complete", "cancelled")
+# "print_error": the last print ended with an error but Klipper is ready and idle (not a Klipper shutdown)
+IDLE_STATES = ("standby", "complete", "cancelled", "print_error")
 
 LANE_MOVE_MM = 25
 XY_FEED = 6000

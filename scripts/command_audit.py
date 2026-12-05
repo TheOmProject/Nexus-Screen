@@ -14,7 +14,7 @@ from nexus.moonraker import commands  # noqa: E402
 
 BASE = "http://localhost:7125"
 EXAMPLES = {
-    "set_heater": dict(heater="extruder", target=210), "preheat": dict(nozzle=220, bed=60),
+    "set_heater": dict(heater="extruder", target=210), "preheat": dict(extruder="extruder", nozzle=220, bed=60),
     "pid_tune": dict(heater="extruder", target=220), "fan_part": dict(value=128),
     "fan_generic": dict(fan="filter", speed=0.5), "set_led": dict(led="rgb_light", r=1, g=0, b=0),
     "jog": dict(axis="X", distance=10, feed=6000), "home": dict(axes=""), "move_to": dict(x=86.5, y=95, feed=6000),

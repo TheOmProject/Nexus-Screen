@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QApplication, QMainWindow, QStackedWidget, QWidget
 from nexus import theme
 from nexus.config import SCREEN_H, SCREEN_W, SIDEBAR_W, TOPBAR_H
 from nexus.moonraker import commands
+from nexus.screens.addon_common import nozzle_label
 from nexus.screens.baby_step import BabyStepScreen
 from nexus.screens.bed_mesh import BedMeshScreen
 from nexus.screens.bed_screws import BedScrewsScreen
@@ -518,9 +519,12 @@ class MainWindow(QMainWindow):
         d = self._data
         if not d.get("connected"):
             return
+        if not heater:
+            return  # tool changer with no tool mounted
         cur = (d.get("heaters") or {}).get(heater) or d.get({"extruder": "nozzle", "heater_bed": "bed"}.get(heater, ""))
         limits = (d.get("limits") or {}).get(heater, (0.0, 0.0))
-        self.keypad.open_for(heater, HEATER_LABELS[heater], cur[0] if cur else None, cur[1] if cur else None,
+        label = nozzle_label(d, heater) if heater.startswith("extruder") else HEATER_LABELS.get(heater, heater)
+        self.keypad.open_for(heater, label, cur[0] if cur else None, cur[1] if cur else None,
                              limits, self.can("set_heater"))
 
     def open_stop_dialog(self):
@@ -531,15 +535,24 @@ class MainWindow(QMainWindow):
     # ── data ─────────────────────────────────────────────────────────────────
     def _on_data(self, data):
         self._last_data = data
-        self._root.topbar.set_data(data)
+        cmds = getattr(self._source, "commands_enabled", False)
+        self._root.topbar.set_data(data, read_only=not cmds)
         self._update_estop(data)
         self.home.set_data(data)
-        cmds = getattr(self._source, "commands_enabled", False)
+        self.control.set_data(data, cmds)
         self.print_status.set_data(data, cmds, getattr(self._source, "busy", False))
         if not data.get("connected"):
             if self.stack.currentWidget() is self.baby_step:
                 self.baby_step.set_data(data)  # keys off while disconnected
-            return  # keep the current screen; controls are disabled until Moonraker returns
+            if self._data.get("connected"):
+                # keep the last readings on screen but mark them disconnected: every can()/run() check now
+                # fails, and the open screen greys its controls until Moonraker answers again
+                self._data = {**self._data, "connected": False, "state": "offline",
+                              "message": data.get("message", "")}
+                current = self.stack.currentWidget()
+                if current not in (self.home, self.print_status, self.baby_step) and hasattr(current, "set_data"):
+                    current.set_data(self._data)
+            return  # keep the current screen; the first good poll restores everything
         self._data = data
         self.filament_job.on_data(data)
         self.filament_page.set_data(data)

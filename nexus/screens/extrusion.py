@@ -14,8 +14,17 @@ TEMP_STEP = 5
 READY_MARGIN = 5.0  # °C below target that counts as "at temperature" for loading
 
 
+def active_heater(data):
+    """Extruder heater of the mounted tool ('extruder', 'extruder2'…); None on a tool changer with no tool
+    mounted. Data without the field (older sources, simulator) means a single 'extruder'."""
+    return data.get("active_extruder", "extruder")
+
+
 def nozzle(data):
-    return ((data.get("heaters") or {}).get("extruder")) or data.get("nozzle") or (None, None)
+    heater = active_heater(data)
+    if not heater:
+        return (None, None)
+    return (data.get("heaters") or {}).get(heater) or data.get("nozzle") or (None, None)
 
 
 class FilamentJob(QObject):
@@ -29,7 +38,7 @@ class FilamentJob(QObject):
         self.ctl = ctl
         self.state = "Idle"
         self.distance = 0.0
-        self._pending = None  # (label, distance, speed, temp)
+        self._pending = None  # (label, distance, speed, temp, heater)
         self._done = QTimer(self)
         self._done.setSingleShot(True)
         self._done.timeout.connect(self._finish)
@@ -44,12 +53,15 @@ class FilamentJob(QObject):
         if self.busy() or not self.ctl.can("extrude"):
             return False
         d = self.ctl._data
+        heater = active_heater(d)
+        if not heater:
+            return False  # tool changer with no tool mounted: nothing to heat or extrude
         cur, target = nozzle(d)
         if temp:
             if (target or 0) < temp:
-                self.ctl.run("set_heater", heater="extruder", target=float(temp))
+                self.ctl.run("set_heater", heater=heater, target=float(temp))
             if cur is None or cur < temp - READY_MARGIN:
-                self._pending = (label, distance, speed, temp)
+                self._pending = (label, distance, speed, temp, heater)
                 self._set("Heating", distance)
                 return True
         elif not (d.get("extruder") or {}).get("can_extrude"):
@@ -68,7 +80,10 @@ class FilamentJob(QObject):
 
     def on_data(self, data):
         if self._pending and self.state == "Heating":
-            label, distance, speed, temp = self._pending
+            label, distance, speed, temp, heater = self._pending
+            if active_heater(data) != heater:  # tool changed while heating: never extrude with another tool
+                self.stop()
+                return
             cur, _ = nozzle(data)
             if cur is not None and cur >= temp - READY_MARGIN:
                 self._pending = None
@@ -97,27 +112,37 @@ class NozzlePanel(Panel):
         self.current = self.target = None
         self.pending = None
         self.limits = (0.0, 300.0)
+        self.heater = "extruder"
         self.debounce = Debounce(self)
-        self.stepper = Stepper(self, self._step, lambda: self.ctl.open_keypad("extruder"), font_px=theme.FIELD)
+        self.stepper = Stepper(self, self._step, lambda: self.heater and self.ctl.open_keypad(self.heater),
+                               font_px=theme.FIELD)
 
     def resizeEvent(self, e):
         self.stepper.place(8, self.height() - 48, self.width() - 16, 38, key_w=44)
         super().resizeEvent(e)
 
     def set_data(self, data):
+        heater = active_heater(data)
+        if heater != self.heater:
+            self.debounce.cancel()
+            self.pending = None
+        self.heater = heater
         self.current, self.target = nozzle(data)
-        self.limits = (data.get("limits") or {}).get("extruder", (0.0, 300.0))
+        self.limits = (data.get("limits") or {}).get(heater, (0.0, 300.0)) if heater else (0.0, 0.0)
         if not self.debounce.pending():
             self.pending = None
         shown = self.pending if self.pending is not None else (self.target or 0)
-        self.stepper.set(f"{shown:.0f}", self.ctl.can("set_heater", data), shown > 0, shown + TEMP_STEP <= self.limits[1])
+        self.stepper.set(f"{shown:.0f}", bool(heater) and self.ctl.can("set_heater", data), shown > 0,
+                         shown + TEMP_STEP <= self.limits[1])
         self.update()
 
     def _step(self, d):
         base = self.pending if self.pending is not None else (self.target or 0)
         self.pending = max(0, min(self.limits[1], base + d * TEMP_STEP))
         self.stepper.set(f"{self.pending:.0f}", True, self.pending > 0, self.pending + TEMP_STEP <= self.limits[1])
-        self.debounce(lambda t: self.ctl.run("set_heater", heater="extruder", target=float(t)), self.pending)
+        heater = self.heater
+        if heater:
+            self.debounce(lambda t: self.ctl.run("set_heater", heater=heater, target=float(t)), self.pending)
 
     def paint_body(self, p):
         w = self.width()

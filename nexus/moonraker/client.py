@@ -26,6 +26,10 @@ PROFILES_KEY = "filament_profiles"
 MAX_BABY_STEP = 0.10
 GCODE_TIMEOUT_MS = 30 * 60_000  # G-code requests return when Klipper has finished (homing, PID, mesh, macros…)
 API_TIMEOUT_MS = 15_000
+CAPS_TIMEOUT_MS = 15_000   # configfile.settings is large on tool changers (one section per tool + macros)
+CAPS_RETRY_MS = 2_000      # first retry of a failed capability query; doubles up to CAPS_RETRY_MAX_MS
+CAPS_RETRY_MAX_MS = 30_000
+DEFAULT_EXTRUDER_CFG = {"min_extrude_temp": 170.0, "max_chunk": 50.0, "max_speed": 10.0}
 LOG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                         "logs", "commands.jsonl")
 LOG_MAX_BYTES = 1_000_000
@@ -96,17 +100,32 @@ def _fmt_eta(seconds):
     return f"{m // 60}h {m % 60:02d}m left" if m >= 60 else f"{m}m left"
 
 
+def active_extruder(status):
+    """Extruder object driving the toolhead: toolhead.extruder ('extruder', 'extruder3'…). On a tool changer
+    with no tool mounted Klipper reports '' -> None. Printers without a toolhead report fall back to
+    'extruder' so single-extruder printers keep working."""
+    name = (status.get("toolhead") or {}).get("extruder", "extruder")
+    return name if name and is_extruder(name) else None
+
+
 def normalise(status, chamber_obj, tool_meta=None):
-    """Moonraker status dict -> the flat dict the screens consume."""
+    """Moonraker status dict -> the flat dict the screens consume.
+
+    States: Klipper itself not ready (shutdown, startup, disconnected) is "error" — only recovery actions are
+    allowed. A *print* that ended with an error (print_stats.state == "error", e.g. a tool-changer macro that
+    aborted the job) is "print_error": Klipper is ready and idle, so it behaves like any other idle state."""
     hooks = status.get("webhooks", {})
     ps = status.get("print_stats", {})
     vsd = status.get("virtual_sdcard", {})
-    ext = status.get("extruder", {})
+    active = active_extruder(status)
+    ext = status.get(active, {}) if active else {}
     bed = status.get("heater_bed", {})
     state = ps.get("state", "standby")
     message = ps.get("message", "")
     if hooks.get("state") not in (None, "ready"):
         state, message = "error", hooks.get("state_message", "")
+    elif state == "error":
+        state = "print_error"
     progress = vsd.get("progress", 0.0) or 0.0
     duration = ps.get("print_duration", 0.0) or 0.0
     eta = _fmt_eta(duration / progress - duration) if progress > 0.01 else ""
@@ -132,7 +151,8 @@ def normalise(status, chamber_obj, tool_meta=None):
         "filename": ps.get("filename", ""),
         "progress": progress,
         "eta": eta,
-        "nozzle": (ext.get("temperature", 0.0), ext.get("target", 0.0)),
+        "nozzle": (ext.get("temperature", 0.0), ext.get("target", 0.0)) if ext else None,
+        "active_extruder": active,
         "bed": (bed.get("temperature", 0.0), bed.get("target", 0.0)),
         "chamber": chamber,
         "layer": layer,
@@ -172,7 +192,14 @@ class MoonrakerClient(QObject):
         self._screw_names = None
         self._klippy_state = None
         self._config = {}
-        self._extruder_cfg = {"min_extrude_temp": 170.0, "max_chunk": 50.0, "max_speed": 10.0}
+        self._extruder_cfgs = {}  # per extruder object (tool changers: one per tool)
+        self._caps_missing = set()  # capability queries that failed and are being retried
+        self._caps_timer = QTimer(self)
+        self._caps_timer.setSingleShot(True)
+        self._caps_timer.timeout.connect(self._retry_capabilities)
+        self._caps_backoff = CAPS_RETRY_MS
+        self._has_toolchanger = False
+        self._link = None  # last logged connection state: "up" / "down"
         self._profiles = profiles.defaults()
         self._mesh = None
         self._mesh_profile = None
@@ -215,16 +242,30 @@ class MoonrakerClient(QObject):
     def _finished(self, reply, handler):
         self._inflight = False
         try:
+            raw = bytes(reply.readAll())
             if reply.error() != QNetworkReply.NetworkError.NoError:
-                raise ConnectionError(reply.errorString())
-            handler(json.loads(bytes(reply.readAll()))["result"])
+                # Moonraker up but Klippy not connected answers with its own text ("Klippy Disconnected")
+                raise ConnectionError(moonraker_error(raw, reply.errorString()))
+            handler(json.loads(raw)["result"])
             self._backoff = 1000
             self._timer.start(self._poll_ms)
-        except Exception as exc:  # network down, Klippy restarting, bad payload
+        except Exception as exc:  # network down, Moonraker/Klippy restarting, bad payload
+            message = str(exc)[:80]
             self._query = None
-            self.data_updated.emit({"connected": False, "state": "offline", "message": str(exc)[:80]})
+            self._caps_timer.stop()
+            # commands re-check self._last: never send to a link that just failed
+            self._last = {**self._last, "connected": False, "state": "offline", "message": message}
+            self._log_link("down", message)
+            self.data_updated.emit({"connected": False, "state": "offline", "message": message})
             self._timer.start(self._backoff)
             self._backoff = min(self._backoff * 2, 8000)
+
+    def _log_link(self, link, detail=""):
+        """One journal line per connection transition (not per failed poll)."""
+        if link != self._link:
+            self._link = link
+            text = f"connection lost: {detail}" if link == "down" else "connected to Moonraker"
+            print(f"nexus: moonraker: {text}", file=sys.stderr, flush=True)
 
     def _step(self):
         if self._inflight:
@@ -244,14 +285,19 @@ class MoonrakerClient(QObject):
         names += ["screws_tilt_adjust"] if "screws_tilt_adjust" in objects else []
         names += ["bed_mesh=profile_name"] if "bed_mesh" in objects else []  # matrices fetched on demand
         names += stealthchanger.query_objects(objects) + boxturtle.query_objects(objects)
-        self._fetch_capabilities(stealthchanger.detect(objects))
+        self._has_toolchanger = stealthchanger.detect(objects)
+        self._caps_backoff = CAPS_RETRY_MS
+        self._fetch_capabilities()
         self._query = dict(n.partition("=")[::2] for n in names)
-        self._status = {}
+        self._status = {}  # full refresh: the next query returns every field of every object
 
     def _on_status(self, result):
         for name, values in result.get("status", {}).items():
             self._status.setdefault(name, {}).update(values)
+        self._log_link("up")
         klippy = self._status.get("webhooks", {}).get("state")
+        if klippy != self._klippy_state:
+            print(f"nexus: klipper state: {klippy}", file=sys.stderr, flush=True)
         if klippy == "ready" and self._klippy_state not in (None, "ready"):
             self._query = None  # Klipper (re)started: re-read objects and configuration (kinematics, limits…)
         self._klippy_state = klippy
@@ -270,7 +316,8 @@ class MoonrakerClient(QObject):
         data["bed_mesh"] = self._mesh
         data["screws"] = devices.parse_screws(self._screw_names, self._status)
         data["limits"] = self._limits
-        data["extruder_cfg"] = self._extruder_cfg
+        data["extruder_cfg"] = self._extruder_cfgs.get(data["active_extruder"], DEFAULT_EXTRUDER_CFG)
+        data["capabilities_ready"] = not self._caps_missing
         data["macros"] = self._config.get("macros", {})
         data["config"] = self._config.get("settings_summary", {})
         data["filament_profiles"] = self._profiles
@@ -297,9 +344,9 @@ class MoonrakerClient(QObject):
         self._aux_get(QUrl(url), callback, on_error)
 
     # ── file metadata (read-only, best effort) ──────────────────────────────
-    def _aux_get(self, url, on_bytes, on_error=None, tail=None):
+    def _aux_get(self, url, on_bytes, on_error=None, tail=None, timeout_ms=4000):
         req = QNetworkRequest(url)
-        req.setTransferTimeout(4000)
+        req.setTransferTimeout(timeout_ms)
         if tail:
             req.setRawHeader(b"Range", f"bytes=-{int(tail)}".encode())
 
@@ -353,24 +400,42 @@ class MoonrakerClient(QObject):
         self._aux_get(url, on_meta, none)
 
     # ── capabilities: registered G-code, heater limits, tool metadata ───────
-    def _json_get(self, path, query, on_result):
-        self._aux_get(api_url(self._base, path, query), lambda raw: on_result(json.loads(raw)["result"]))
+    def _json_get(self, path, query, on_result, on_error=None, timeout_ms=4000):
+        self._aux_get(api_url(self._base, path, query), lambda raw: on_result(json.loads(raw)["result"]),
+                      on_error, timeout_ms=timeout_ms)
 
-    def _fetch_capabilities(self, has_toolchanger):
+    def _fetch_capabilities(self, only=None):
+        """Registered G-code (gates every operation) and configfile settings (heater limits, extruder limits,
+        macros). Without them most controls stay unavailable, so a failed query — e.g. a timeout while Klipper
+        is busy at boot — is retried with a growing delay instead of being left empty until the next restart."""
         def on_help(result):
             self._registered = frozenset(k.upper() for k in result)
+            self._caps_missing.discard("help")
 
         def on_config(result):
             settings = result["status"]["configfile"]["settings"]
             self._screw_names = devices.screw_names(settings)
             self._config = {"macros": devices.parse_macros(settings), "settings_summary": devices.config_summary(settings)}
-            ext = settings.get("extruder", {})
-            self._extruder_cfg = {"min_extrude_temp": float(ext.get("min_extrude_temp", 170)),
-                                  "max_chunk": float(ext.get("max_extrude_only_distance", 50)),
-                                  "max_speed": float(ext.get("max_extrude_only_velocity") or 10)}
+            self._extruder_cfgs = {name: {"min_extrude_temp": float(cfg.get("min_extrude_temp", 170)),
+                                          "max_chunk": float(cfg.get("max_extrude_only_distance", 50)),
+                                          "max_speed": float(cfg.get("max_extrude_only_velocity") or 10)}
+                                   for name, cfg in settings.items() if is_extruder(name)}
             self._limits = {devices.heater_name(name): (float(cfg.get("min_temp", 0)), float(cfg.get("max_temp", 0)))
                             for name, cfg in settings.items()
                             if is_extruder(name) or name == "heater_bed" or name.startswith("heater_generic ")}
+            self._caps_missing.discard("config")
+
+        def failed(key):
+            def on_error():
+                if self._query is None:
+                    return  # link down: the reconnect re-runs every query anyway
+                if key not in self._caps_missing:
+                    print(f"nexus: moonraker: capability query '{key}' failed; retrying", file=sys.stderr, flush=True)
+                self._caps_missing.add(key)
+                if not self._caps_timer.isActive():
+                    self._caps_timer.start(self._caps_backoff)
+                    self._caps_backoff = min(self._caps_backoff * 2, CAPS_RETRY_MAX_MS)
+            return on_error
 
         def on_meta(result):
             self._tool_meta = result.get("value") or {}
@@ -379,12 +444,22 @@ class MoonrakerClient(QObject):
             value = result.get("value")
             if isinstance(value, dict) and value.get("profiles"):
                 self._profiles = value
-        self._json_get("/printer/gcode/help", None, on_help)
-        # a missing key is a 404: the built-in default profiles stay in use until a permitted save
-        self._json_get("/server/database/item", {"namespace": DB_NAMESPACE, "key": PROFILES_KEY}, on_profiles)
-        self._json_get("/printer/objects/query", {"configfile": "settings"}, on_config)
-        if has_toolchanger:  # a missing key is a 404 and simply leaves the metadata empty
-            self._json_get("/server/database/item", {"namespace": DB_NAMESPACE, "key": TOOL_META_KEY}, on_meta)
+        if only is None:
+            self._caps_missing = {"help", "config"}
+            # a missing key is a 404: the built-in default profiles stay in use until a permitted save
+            self._json_get("/server/database/item", {"namespace": DB_NAMESPACE, "key": PROFILES_KEY}, on_profiles)
+            if self._has_toolchanger:  # a missing key is a 404 and simply leaves the metadata empty
+                self._json_get("/server/database/item", {"namespace": DB_NAMESPACE, "key": TOOL_META_KEY}, on_meta)
+        wanted = {"help", "config"} if only is None else set(only)
+        if "help" in wanted:
+            self._json_get("/printer/gcode/help", None, on_help, failed("help"), CAPS_TIMEOUT_MS)
+        if "config" in wanted:
+            self._json_get("/printer/objects/query", {"configfile": "settings"}, on_config, failed("config"),
+                           CAPS_TIMEOUT_MS)
+
+    def _retry_capabilities(self):
+        if self._caps_missing and self._query is not None:
+            self._fetch_capabilities(only=set(self._caps_missing))
 
     # ── commands (only with allow_commands, re-checked against state) ───────
     def _post(self, path, payload=None, timeout_ms=None, label=None):
@@ -458,7 +533,9 @@ class MoonrakerClient(QObject):
         if key == "macro":
             return str(params.get("name", "")).upper() in self._registered
         if key == "preheat":
-            return self._target_ok("extruder", params["nozzle"]) and self._target_ok("heater_bed", params["bed"])
+            ext = params.get("extruder")
+            return (bool(ext) and is_extruder(ext) and ext in self._limits
+                    and self._target_ok(ext, params["nozzle"]) and self._target_ok("heater_bed", params["bed"]))
         return True
 
     def run(self, key, **params):
@@ -469,7 +546,7 @@ class MoonrakerClient(QObject):
         """Several operations as one script (e.g. 'All Fans Off'); all must be valid.
         Long scripts (filament load) pass a timeout covering their M400 wait.
         Per-operation state rules (incl. recovery in 'error') live in commands.state_allows."""
-        if not self._allowed(*("standby", "complete", "cancelled", "printing", "paused", "error")):
+        if not self._allowed(*(commands.IDLE_STATES + ("printing", "paused", "error"))):
             return False
         if not items or not all(self._valid(k, p) for k, p in items):
             return False

@@ -17,9 +17,11 @@ STATE_STYLE = {
     "printing": (theme.RED, "Printing"),
     "paused":   (theme.AMBER, "Paused"),
     "cancelled": (theme.DIM, "Cancelled"),
+    "print_error": (theme.AMBER, "Print Failed"),  # the print stopped; Klipper itself is ready
     "error":    (theme.RED, "Error"),
     "offline":  (theme.MUTED, "Disconnected"),
 }
+READ_ONLY_SUFFIX = " · View only"  # printer commands disabled (deploy/commands.sh enable turns them on)
 
 
 def state_style(state):
@@ -34,6 +36,7 @@ class TopBar:
         self.rect = rect
         self.boxed = False
         self._state = "offline"
+        self._read_only = False
         self._temps = (None, None, None)
         self._clock = datetime.now().strftime("%H:%M")
         self._timer = QTimer(owner)
@@ -52,13 +55,18 @@ class TopBar:
             self._owner.update(self.rect.toRect())
         self._arm_clock()
 
-    def set_data(self, data):
+    def set_data(self, data, read_only=False):
         state = data["state"] if data.get("connected") else "offline"
+        read_only = bool(read_only and data.get("connected"))
         temps = tuple(None if t is None else round(t[0]) for t in
                       (data.get("nozzle"), data.get("bed"), data.get("chamber")))
-        if (state, temps) != (self._state, self._temps):
-            self._state, self._temps = state, temps
+        if (state, temps, read_only) != (self._state, self._temps, self._read_only):
+            self._state, self._temps, self._read_only = state, temps, read_only
             self._owner.update(self.rect.toRect())
+
+    def label(self):
+        """State text, with ' · View only' when printer commands are disabled (connected only)."""
+        return state_style(self._state)[1] + (READ_ONLY_SUFFIX if self._read_only else "")
 
     def set_mode(self, rect, boxed):
         """Flat strip beside the sidebar, or boxed full-width bar on fullscreen screens."""
@@ -83,7 +91,7 @@ class TopBar:
         _, _, _, right = self._right_layout(theme.font(smin(17), QFont.Weight.DemiBold))
         x = self.rect.left() + (sx(30) if self.boxed else sx(21)) + sx(26)
         x += QFontMetricsF(theme.font(smin(17), QFont.Weight.Medium)).horizontalAdvance("Printer") + sx(16) + sx(13)
-        x += QFontMetricsF(theme.font(smin(17), QFont.Weight.DemiBold)).horizontalAdvance(state_style(self._state)[1])
+        x += QFontMetricsF(theme.font(smin(17), QFont.Weight.DemiBold)).horizontalAdvance(self.label())
         return x, right - (sx(4) if self.boxed else 0)  # boxed: stay inside the left panel
 
     def paint(self, p):
@@ -115,14 +123,15 @@ class TopBar:
         p.setPen(theme.FG_SOFT)
         p.drawText(QRectF(x, r.top(), sx(80), r.height()), Qt.AlignmentFlag.AlignVCenter, "Printer")
         x += fm.horizontalAdvance("Printer") + sx(16)
-        colour, label = state_style(self._state)
+        colour, _ = state_style(self._state)
+        label = self.label()
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(colour)
         p.drawEllipse(QRectF(x, cy - smin(3.5), smin(7), smin(7)))
         x += sx(13)
         p.setFont(theme.font(smin(17), QFont.Weight.DemiBold))
         p.setPen(theme.FG)
-        p.drawText(QRectF(x, r.top(), sx(160), r.height()), Qt.AlignmentFlag.AlignVCenter, label)
+        p.drawText(QRectF(x, r.top(), sx(260), r.height()), Qt.AlignmentFlag.AlignVCenter, label)
 
         # clock + separator
         p.setFont(theme.font(smin(18), QFont.Weight.DemiBold))

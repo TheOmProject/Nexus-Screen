@@ -115,6 +115,14 @@ class HeatPanel(Panel):
                           ("Target", fmt_temp(self.target) if self.target else "Off", None)], label_w=64)
 
 
+def nozzle_label(data, heater):
+    """'Nozzle', or 'Nozzle T2' when a tool changer reports which tool owns `heater`."""
+    for tool in (data.get("stealthchanger") or {}).get("details") or []:
+        if heater and tool.get("extruder") == heater:
+            return f"Nozzle {tool['name']}"
+    return "Nozzle"
+
+
 class Debounce:
     """Run fn(*args) once, `ms` after the last call — −/+ bursts send one command."""
 
@@ -131,6 +139,11 @@ class Debounce:
 
     def pending(self):
         return self._timer.isActive()
+
+    def cancel(self):
+        """Drop the queued call (e.g. the tool it was meant for is no longer mounted)."""
+        self._timer.stop()
+        self._call = None
 
     def _fire(self):
         if self._call:

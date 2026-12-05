@@ -94,13 +94,35 @@ Nexus Screen polls Moonraker on `localhost:7125`. If it shows "Disconnected":
 
 ---
 
-## Printer commands not working
+## Printer commands not working / controls greyed out
 
-Printer commands (Pause, Resume, Stop, Baby Step) are **disabled by default**.
+Since v0.2.0-beta.7 the Control page and the top bar say *why* controls are unavailable:
+
+| Shown | Meaning | What to do |
+|---|---|---|
+| `Ready · View only` (top bar), "View-only mode" (Control) | Printer commands are disabled on this install (default) | Enable them (below) |
+| `Disconnected`, "Disconnected from Moonraker" | No answer from Moonraker | See "App shows Disconnected"; controls return by themselves |
+| `Error`, "Klipper is not ready" | Klipper shutdown/startup | Fix the Klipper error; only FIRMWARE_RESTART / restarts are offered |
+| `Print Failed` | The last print stopped with an error (e.g. a tool-changer macro aborted it); Klipper is ready | Nothing — controls work; the message is shown on Home |
+| "Reading printer capabilities…" | Registered G-code / config not read yet | Wait; failed queries are retried automatically |
+
+Printer commands (Pause, Resume, Stop, Baby Step, motion, heaters…) are **disabled by default**.
 Enable them:
 
 ```bash
-sudo ~/nexus-screen/deploy/commands.sh enable --confirm
+sudo ~/nexus-screen/deploy/commands.sh enable            # dry run: shows the plan
+sudo ~/nexus-screen/deploy/commands.sh enable --confirm  # installs the drop-in, restarts only nexus-screen
+```
+
+Check the current mode: `systemctl cat nexus-screen | grep allow-commands` (no output = view-only).
+
+Connection problems are logged once per change (not per poll):
+
+```bash
+journalctl -u nexus-screen -b | grep -E "nexus: (moonraker|klipper)"
+# nexus: moonraker: connection lost: Klippy Disconnected
+# nexus: moonraker: connected to Moonraker
+# nexus: klipper state: ready
 ```
 
 ---

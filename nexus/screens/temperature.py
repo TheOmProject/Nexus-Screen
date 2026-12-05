@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import QWidget
 
 from nexus import theme
 from nexus.config import sx, sy, smin
-from nexus.screens.addon_common import Debounce, Stepper, enable, grid, paint_bar, place_buttons
+from nexus.screens.addon_common import Debounce, Stepper, enable, grid, nozzle_label, paint_bar, place_buttons
 from nexus.widgets import icons
 from nexus.widgets.glow_widget import paint_panel
 from nexus.widgets.panels import ActionTile, Panel, SubScreen, Tile
@@ -24,13 +24,16 @@ def _fmt(t):
 
 
 def available_heaters(data):
-    """Heaters the printer actually has; the chamber only if it is a controllable heater."""
+    """Heaters the printer actually has; the chamber only if it is a controllable heater. The nozzle is the
+    extruder of the mounted tool (tool changers: 'extruder2'…; none while no tool is mounted). Returns
+    (card, heater, label, icon, colour): `card` is the HEATERS slot, `heater` the Klipper heater name."""
     out = []
     for key, label, icon, colour in HEATERS:
         if key == "chamber" and data.get("chamber_heater") != "chamber":
             continue
-        if key in (data.get("heaters") or {}):
-            out.append((key, label, icon, colour))
+        heater = data.get("active_extruder", "extruder") if key == "extruder" else key
+        if heater and heater in (data.get("heaters") or {}):
+            out.append((key, heater, nozzle_label(data, heater) if key == "extruder" else label, icon, colour))
     return out
 
 
@@ -49,6 +52,16 @@ class HeaterCard(QWidget):
         self.stepper.place(10, self.height() - 46, self.width() - 20, 36, key_w=46)
         super().resizeEvent(e)
 
+    def set_heater(self, heater, label):
+        """The Nozzle card follows the mounted tool; a pending −/+ value for the previous tool is dropped."""
+        if heater != self.key:
+            self.debounce.cancel()
+            self.pending = None
+            self.key = heater
+        if label != self.label:
+            self.label = label
+            self.update()
+
     def set_data(self, data):
         cur = (data.get("heaters") or {}).get(self.key) or (None, None)
         self.current, self.target = cur
@@ -66,7 +79,8 @@ class HeaterCard(QWidget):
         if 0 < self.pending < self.limits[0]:
             self.pending = self.limits[0]
         self.stepper.set(f"{self.pending:.0f}", True, self.pending > 0, self.pending + STEP <= self.limits[1])
-        self.debounce(lambda t: self.ctl.run("set_heater", heater=self.key, target=float(t)), self.pending)
+        heater = self.key
+        self.debounce(lambda t: self.ctl.run("set_heater", heater=heater, target=float(t)), self.pending)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -141,7 +155,7 @@ class TemperatureScreen(SubScreen):
         for name, nozzle, bed in PRESETS:
             t = Tile(self._preset_painter(name, nozzle, bed), self.presets)
             t.setCheckable(False)
-            t.clicked.connect(lambda _=False, n=nozzle, b=bed: self.ctl.run("preheat", nozzle=float(n), bed=float(b)))
+            t.clicked.connect(lambda _=False, n=nozzle, b=bed: self._preheat(n, b))
             self.preset_tiles.append(t)
         place_buttons(self.preset_tiles, QRectF(sx(4), sy(24), sx(380), sy(72)), 4, 0)
         self.control = Panel("Temperature Control", self)
@@ -156,6 +170,12 @@ class TemperatureScreen(SubScreen):
         self.status = StatusPanel(self)
         self.status.setGeometry(sx(404), sy(224), sx(388), sy(212))
         self._data = {}
+
+    def _preheat(self, nozzle, bed):
+        """Preset: the mounted tool's extruder (never a docked tool) and the bed."""
+        heater = self._data.get("active_extruder", "extruder")
+        if heater:
+            self.ctl.run("preheat", extruder=heater, nozzle=float(nozzle), bed=float(bed))
 
     @staticmethod
     def _preset_painter(name, nozzle, bed):
@@ -174,14 +194,16 @@ class TemperatureScreen(SubScreen):
         n = max(1, len(heaters))
         for key, card in self.cards.items():
             card.setVisible(any(h[0] == key for h in heaters))
-        for (key, *_), r in zip(heaters, grid(QRectF(sx(8), sy(58), sx(784), sy(158)), n, n, sx(8))):
+        for (key, heater, label, *_), r in zip(heaters, grid(QRectF(sx(8), sy(58), sx(784), sy(158)), n, n, sx(8))):
+            self.cards[key].set_heater(heater, label)
             self.cards[key].setGeometry(r.toRect())
             self.cards[key].set_data(data)
-        nozzle_t = ((data.get("heaters") or {}).get("extruder") or (0, 0))[1]
+        active = data.get("active_extruder", "extruder")
+        nozzle_t = ((data.get("heaters") or {}).get(active) or (0, 0))[1] if active else 0
         bed_t = ((data.get("heaters") or {}).get("heater_bed") or (0, 0))[1]
         for t, (name, nz, bd) in zip(self.preset_tiles, PRESETS):
             t.set_highlight(nozzle_t == nz and bed_t == bd)  # the preset matching the current targets
-            t.setEnabled(self.ctl.can("preheat", data))
+            t.setEnabled(bool(active) and self.ctl.can("preheat", data))
         enable(self.ctl, data, [(self.pid, "pid_tune"), (self.save, "save_config"), (self.cool, "heaters_off")])
-        self.status.set_rows([(label, icon, colour, *((data.get("heaters") or {}).get(key) or (None, None)))
-                              for key, label, icon, colour in heaters])
+        self.status.set_rows([(label, icon, colour, *((data.get("heaters") or {}).get(heater) or (None, None)))
+                              for _, heater, label, icon, colour in heaters])

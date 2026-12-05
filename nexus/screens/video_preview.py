@@ -96,7 +96,7 @@ class VideoPreviewScreen(SubScreen):
         self._status.setGeometry(_CANVAS_X, ctrl_y + btn_h + sy(4), PREV_W, sy(20))
         self._status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._status.setStyleSheet(
-            f"color: {theme.DIM}; font-size: {theme.CAPTION}px;")
+            f"color: {theme.DIM.name()}; font-size: {theme.CAPTION}px;")  # QColor -> '#rrggbb' for QSS
         self._set_status(f"Pack: {self._pack_name}  —  press Play to preview")
 
         # Frame-pacing timer (fires at FPS to stay at target rate)

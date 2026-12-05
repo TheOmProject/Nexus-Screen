@@ -7,6 +7,59 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [v0.2.0-beta.7] — 2026-12-05
+
+### Multi-tool (StealthChanger), print errors and connection robustness
+
+Reported on a Voron 2.4 with a 5-tool StealthChanger: a generic error on screen, greyed-out
+controls with no explanation, and readings that did not match the tool in use.
+
+#### Fixed
+- **A failed print was treated as a Klipper failure.** `print_stats.state == "error"` (e.g. a
+  tool-changer macro aborting the job, "Tool not detected … Aborting the print") was mapped to the
+  Klipper `error` state: the "Error Detected — Klipper reported an error" dialog offered *Restart
+  Klipper* and every control stayed locked until the next print, although Klipper was ready. It is
+  now a separate `print_error` state ("Print Failed", with the print's own message). Klipper
+  shutdown/startup is still `error` and keeps motion, heaters and tool changes locked.
+- **Tool changers: readings and actions used T0 whatever tool was mounted.** The nozzle reading,
+  `can_extrude`, pressure advance, extrusion limits, temperature presets and Filament
+  load/unload all used the `extruder` object. They now follow `toolhead.extruder` (the mounted
+  tool). Load/unload used to heat T0 (possibly docked) and then extrude with the active tool; it now
+  heats the mounted tool, and a tool change during heating cancels the job without extruding. With
+  no tool mounted, nozzle actions are disabled. Extrusion limits are read per extruder.
+- **Keypad crashed for tool heaters** (`KeyError` for `extruder1…N` labels); tool nozzles are labelled
+  "Nozzle T2" etc.
+- **Capability queries were never retried.** If `/printer/gcode/help` or `configfile.settings`
+  failed or timed out once (4 s; large on tool changers), most operations and every heater limit
+  stayed unavailable until the next restart. They now use a 15 s timeout and are retried with
+  backoff (2 s → 30 s).
+- **Controls stayed enabled after the link dropped.** The open screen kept its last state and the
+  client still considered itself connected. Now the open screen greys its controls, nothing is sent
+  while disconnected, and everything is re-read (objects, capabilities, full status) on reconnect.
+- **"Disconnected" when only Klippy was down** now shows Moonraker's own message (e.g. "Klippy
+  Disconnected") instead of a Qt transport error.
+- `Could not parse stylesheet of object QLabel` warning (QColor interpolated into QSS in the video
+  preview).
+
+#### Added
+- Top bar shows `· View only` when printer commands are disabled; the Control page explains greyed
+  controls (disconnected / view-only / Klipper not ready / reading capabilities).
+- Journal lines on connection and Klipper state changes (`nexus: moonraker: …`, `nexus: klipper
+  state: …`), once per change.
+
+#### Tests
+- `tests/test_stealthchanger_regressions.py` (75 checks): fake Moonraker over HTTP; conventional
+  printer, 5-tool StealthChanger, tool change while heating, no tool mounted, failed print vs Klipper
+  shutdown, view-only mode, link loss + Moonraker restart, Klippy disconnected, Klipper restart,
+  capability retries, temperature updates, 800×480 captures, Qt stylesheet warnings.
+
+#### Also included since beta.6
+Custom media auto-discovery for Sounds and Video, Settings grid/Sounds tile fixes, bootstrap
+installer improvements (Nexus Sounds, component selector, safety checks), StealthChanger tool layout
+and 32 bpp video thumbnails.
+
+---
+
 ## [v0.2.0-beta.6] — 2026-11-07
 
 ### Nexus Sounds UI Integration

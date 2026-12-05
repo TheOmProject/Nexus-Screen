@@ -169,6 +169,7 @@ class TemperaturesCard(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._vals = {}
+        self._active = "extruder"
 
     def _tile_rect(self, i):
         pad, gap = 10, 6
@@ -182,9 +183,12 @@ class TemperaturesCard(QWidget):
             return
         for i, (key, *_) in enumerate(self.TILES):
             if key in self.EDITABLE and self._tile_rect(i).contains(e.position()):
-                self.heater_requested.emit(self.EDITABLE[key])
+                heater = self._active if key == "nozzle" else self.EDITABLE[key]
+                if heater:  # tool changer with no tool mounted: nothing to edit
+                    self.heater_requested.emit(heater)
 
     def set_data(self, data):
+        self._active = data.get("active_extruder", "extruder")  # the mounted tool's extruder
         vals = {}
         for key, *_ in self.TILES:
             t = data.get(key)
@@ -243,6 +247,7 @@ class StatusCard(QWidget):
                 "paused":   ("paused", "Paused", f"{name} · {pct}%"),
                 "complete": ("complete", "Complete", name or "Print finished"),
                 "cancelled": ("cancelled", "Cancelled", name),
+                "print_error": ("print_error", "Print Failed", data.get("message") or name or "The print stopped with an error"),
                 "error":    ("error", "Error", data.get("message") or "Klipper reported an error"),
             }.get(s, ("standby", "Ready", "Idle - Ready to print"))
         if view != self._view:
@@ -263,6 +268,7 @@ class StatusCard(QWidget):
             "printing": (icons.play_ring, theme.RED),
             "paused":   (icons.pause_ring, theme.AMBER),
             "error":    (icons.alert_ring, theme.RED),
+            "print_error": (icons.alert_ring, theme.AMBER),
             "offline":  (icons.alert_ring, theme.MUTED),
             "cancelled": (icons.alert_ring, theme.DIM),
         }.get(kind, (icons.check_ring, theme.GREEN))

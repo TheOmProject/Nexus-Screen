@@ -131,6 +131,7 @@ def scenario(name="standby", addons="both", lanes=4, sim_file=None):
     d["boxturtle"] = _lanes(lanes) if addons in ("both", "boxturtle") else None
     d["heaters"] = {"extruder": d["nozzle"], "heater_bed": d["bed"], "chamber": d["chamber"]}
     d["chamber_heater"] = "chamber"
+    d["active_extruder"] = "extruder"  # the mounted tool's extruder (live: toolhead.extruder)
     if d["stealthchanger"]:
         for i in range(1, len(_TOOL_SPECS)):
             d["heaters"][f"extruder{i}"] = (24.0, 0.0)
@@ -258,7 +259,8 @@ class SimulatedSource(QObject):
         if key == "firmware_restart" and d["state"] == "error":
             d.update(state="standby", message="")
         if key == "preheat":
-            return self._set_target("extruder", params["nozzle"]) and self._set_target("heater_bed", params["bed"])
+            return (self._set_target(params.get("extruder", "extruder"), params["nozzle"])
+                    and self._set_target("heater_bed", params["bed"]))
         if key == "heaters_off":
             for h in list(d["heaters"]):
                 self._set_target(h, 0)
