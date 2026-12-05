@@ -16,6 +16,9 @@ T0's `extruder`:
   extruding
 - With no tool mounted, nozzle actions are disabled; tool selection stays available
 - Tool nozzles are labelled "Nozzle T2", and the keypad no longer crashes for `extruder1…N`
+- Tools are read from their real `tool Tn` objects (current klipper-toolchanger reports
+  `tool_names: ["tool T0", …]`), so each tool's own extruder and part fan are used and names show as
+  "T0" instead of "tool T0"
 
 Single-extruder printers behave exactly as before.
 

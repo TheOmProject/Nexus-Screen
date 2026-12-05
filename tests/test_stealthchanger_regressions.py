@@ -3,9 +3,10 @@ lost/restored Moonraker links and capability retries.
 
 The real MoonrakerClient talks HTTP to a small fake Moonraker running in this process (localhost only), so
 reconnection, Moonraker restarts and failed queries go through the same code as on a printer. The tool-changer
-fixture is anonymised: 5 tools (T0-T4, extruder..extruder4) like the Voron 2.4 StealthChanger these bugs were
-reported on, object and field names as published by klipper-toolchanger. No real printer data, address or
-credential is used.
+fixture is anonymised but mirrors the object list of the reported Voron 2.4 StealthChanger (5 tools): full object
+names in toolchanger.tool_names / toolchanger.tool ("tool T0"), per-tool fan_generic part fans and no [fan], per-tool
+neopixels, controller/exhaust fans, quad_gantry_level, no bed_mesh, no UNSELECT_TOOL. A second naming variant
+("T0") covers older klipper-toolchanger builds. No address, hostname, serial or credential is used.
 
     QT_QPA_PLATFORM=offscreen python3 tests/test_stealthchanger_regressions.py [--captures DIR]
 """
@@ -73,8 +74,10 @@ def capture(win, name):
 class FakePrinter:
     """Klipper/Moonraker state behind the fake HTTP API. tools=0: conventional single-extruder printer."""
 
-    def __init__(self, tools=0):
+    def __init__(self, tools=0, naming="object", extruder_map=None):
         self.tools = tools
+        self.naming = naming  # "object": tool_names ["tool T0"…] (current klipper-toolchanger); "bare": ["T0"…]
+        self.extruder_map = extruder_map  # tool index -> extruder object (default: tool i -> i-th extruder)
         self.extruders = ["extruder"] + [f"extruder{i}" for i in range(1, max(tools, 1))]
         self.webhooks = ("ready", "Printer is ready")
         self.print_state, self.print_msg = "standby", ""
@@ -90,16 +93,25 @@ class FakePrinter:
 
     def objects(self):
         objs = ["webhooks", "print_stats", "virtual_sdcard", "toolhead", "gcode_move", "motion_report",
-                "idle_timeout", "heater_bed", "configfile", "fan", "gcode_macro PRINT_START"] + self.extruders
-        if self.tools:
-            objs += ["toolchanger"] + [f"tool T{i}" for i in range(self.tools)]
-            objs += [f"heater_fan T{i}_hotend_fan" for i in range(self.tools)]
+                "idle_timeout", "heater_bed", "configfile", "gcode_macro PRINT_START", "probe"] + self.extruders
+        if self.tools:  # as reported by the StealthChanger printer (anonymised)
+            objs += ["toolchanger", "tool_probe_endstop", "quad_gantry_level", "controller_fan controller_fan",
+                     "heater_fan exhaust_fan", "output_pin caselight", "gcode_macro T0", "gcode_macro LOAD_FILAMENT"]
+            for i in range(self.tools):
+                objs += [f"tool T{i}", f"heater_fan T{i}_hotend_fan", f"fan_generic T{i}_part_fan", f"neopixel T{i}",
+                         f"tmc2209 {self.extruders[i]}"]
         else:
-            objs += ["heater_fan hotend_fan"]
+            objs += ["fan", "heater_fan hotend_fan", "bed_mesh"]
         return objs
 
+    def tool_extruder(self, i):
+        return (self.extruder_map or {}).get(i, self.extruders[i])
+
     def tool_number(self):
-        return self.extruders.index(self.active) if self.active in self.extruders else -1
+        return next((i for i in range(self.tools) if self.tool_extruder(i) == self.active), -1)
+
+    def tool_name(self, i):
+        return f"tool T{i}" if self.naming == "object" else f"T{i}"
 
     def status(self, name):
         if name == "webhooks":
@@ -119,16 +131,22 @@ class FakePrinter:
             return out
         if name == "toolchanger":
             n = self.tool_number()
-            return {"status": "ready", "tool": f"T{n}" if n >= 0 else None, "tool_number": n,
-                    "tool_numbers": list(range(self.tools)), "tool_names": [f"T{i}" for i in range(self.tools)]}
+            return {"name": "toolchanger", "status": "ready", "tool": self.tool_name(n) if n >= 0 else None,
+                    "tool_number": n, "detected_tool": None, "detected_tool_number": -1, "has_detection": False,
+                    "tool_numbers": list(range(self.tools)), "tool_names": [self.tool_name(i) for i in range(self.tools)],
+                    "params_safe_y": 120, "params_dropoff_path": [{"y": 9.5, "z": 4}]}
         if name.startswith("tool T"):
             i = int(name[6:])
-            return {"name": f"T{i}", "tool_number": i, "extruder": self.extruders[i], "active": i == self.tool_number()}
+            return {"name": f"tool T{i}", "toolchanger": "toolchanger", "tool_number": i, "extruder": self.tool_extruder(i),
+                    "extruder_stepper": None, "fan": f"T{i}_part_fan", "active": i == self.tool_number(),
+                    "gcode_x_offset": 0.0, "gcode_y_offset": 0.0, "gcode_z_offset": 0.0, "params_park_x": 10.0 + 85 * i}
+        if name.startswith("neopixel "):
+            return {"color_data": [[0.0, 0.0, 0.0, 0.0]]}
         if name == "gcode_move":
             return {"homing_origin": [0, 0, 0, 0], "gcode_position": [10, 10, 10, 0], "extrude_factor": 1.0}
         if name == "idle_timeout":
             return {"state": "Idle"}
-        if name in ("fan",) or name.startswith("heater_fan "):
+        if name in ("fan",) or name.startswith(("heater_fan ", "fan_generic ", "controller_fan ")):
             return {"speed": 0.0}
         return {}
 
@@ -141,15 +159,17 @@ class FakePrinter:
         if self.tools:
             s["toolchanger"] = {}
             for i in range(self.tools):
-                s[f"tool t{i}"] = {"extruder": self.extruders[i], "tool_number": i}
+                s[f"tool t{i}"] = {"extruder": self.tool_extruder(i), "tool_number": i, "fan": f"T{i}_part_fan"}
+                s[f"fan_generic t{i}_part_fan"] = {"pin": f"nhk{i}:gpio5"}
         return s
 
     def gcode_help(self):
         cmds = {c: "" for c in ("SET_HEATER_TEMPERATURE", "TURN_OFF_HEATERS", "PID_CALIBRATE", "SAVE_CONFIG",
                                 "SET_FAN_SPEED", "SET_GCODE_OFFSET", "FIRMWARE_RESTART", "PRINT_START",
                                 "SET_PRESSURE_ADVANCE", "RESTORE_GCODE_STATE", "SAVE_GCODE_STATE")}
-        if self.tools:
-            cmds.update({c: "" for c in ("SELECT_TOOL", "UNSELECT_TOOL", "INITIALIZE_TOOLCHANGER")})
+        if self.tools:  # the reported printer has SELECT_TOOL / INITIALIZE_TOOLCHANGER but no UNSELECT_TOOL
+            cmds.update({c: "" for c in ("SELECT_TOOL", "INITIALIZE_TOOLCHANGER", "SET_TOOL_TEMPERATURE",
+                                         "SET_LED", "LOAD_FILAMENT", "UNLOAD_FILAMENT", "T0", "T1")})
         return cmds
 
 
@@ -338,6 +358,65 @@ check(not win.temperature_screen.cards["extruder"].isVisible(), "unmounted: no n
 check(not any(t.isEnabled() for t in win.temperature_screen.preset_tiles), "unmounted: presets disabled")
 check(not win.filament_job.start("Loading", 50, 5, temp=220), "unmounted: filament load refused")
 check(win.can("tool_select"), "unmounted: tool selection still available")
+close(srv, win)
+
+# ── 3b. real klipper-toolchanger object format ───────────────────────────────
+from nexus.moonraker import stealthchanger as sc_mod  # noqa: E402
+real_tc = {"tool_names": ["tool T0", "tool T1", "tool T2"], "tool_numbers": [0, 1, 2], "tool": "tool T1",
+           "tool_number": 1, "status": "ready"}
+objs = {"toolchanger": real_tc,
+        "tool T0": {"extruder": "extruder2", "fan": "T0_part_fan"},
+        "tool T1": {"extruder": "extruder", "fan": "T1_part_fan"},
+        "tool T2": {"extruder": "extruder1", "fan": "T2_part_fan"}}
+parsed = sc_mod.parse(objs, {"tool T1": {"color": "#FF0000", "material": "PETG"}})
+check(parsed["tools"] == ["T0", "T1", "T2"], f"tool_names 'tool T0' shown as 'T0' ({parsed['tools']})")
+check(parsed["active"] == 1, "active tool from tool_number with object names")
+check([t["extruder"] for t in parsed["details"]] == ["extruder2", "extruder", "extruder1"],
+      "each tool's extruder read from its 'tool Tn' object (non-sequential mapping)")
+check(parsed["details"][1]["fan"] == "T1_part_fan", "tool part fan reported")
+check(parsed["details"][1]["material"] == "PETG" and parsed["details"][1]["color"] == "#FF0000",
+      "colour/material saved under the old 'tool T1' key still found")
+parsed = sc_mod.parse({"toolchanger": {**real_tc, "tool_number": None, "tool": "tool T2"}, **{k: v for k, v in objs.items() if k != "toolchanger"}})
+check(parsed["active"] == 2, "active tool from the 'tool' name when tool_number is missing")
+bare = sc_mod.parse({"toolchanger": {"tool_names": ["T0", "T1"], "tool_numbers": [0, 1], "tool": "T1", "tool_number": -1},
+                     "tool T0": {"extruder": "extruder"}, "tool T1": {"extruder": "extruder1"}})
+check(bare["tools"] == ["T0", "T1"] and bare["active"] == 1 and bare["details"][1]["extruder"] == "extruder1",
+      "bare tool names ('T0') still supported")
+none = sc_mod.parse({"toolchanger": {**real_tc, "tool_number": -1, "tool": None}})
+check(none["active"] is None, "tool_number -1: no active tool")
+
+mp = FakePrinter(tools=5, extruder_map={0: "extruder1", 1: "extruder"})
+mp.active = "extruder"  # tool T1 mounted, which drives [extruder]
+mp.temps["extruder"] = [201.0, 205.0]
+srv, src, win, ok = session(mp)
+check(ok, "real format: connected")
+d = win._data
+check(d["stealthchanger"]["tools"] == ["T0", "T1", "T2", "T3", "T4"] and d["stealthchanger"]["active"] == 1,
+      f"real format: tools T0..T4, T1 active ({d['stealthchanger']['tools']}, {d['stealthchanger']['active']})")
+check(d["nozzle"] == (201.0, 205.0), "real format: nozzle follows toolhead.extruder of the mounted tool")
+win.push(win.temperature_screen); wait(80)
+check(win.temperature_screen.cards["extruder"].label == "Nozzle T1",
+      f"real format: card names the tool, not the object ({win.temperature_screen.cards['extruder'].label})")
+check(not win.can("tool_park") and win.can("tool_select") and win.can("tc_initialize"),
+      "only registered tool commands offered (no UNSELECT_TOOL on this printer)")
+fans = {f["id"]: f["kind"] for f in d["fans"]}
+check(fans.get("fan_generic T1_part_fan") == "generic" and "fan" not in fans and fans.get("controller_fan controller_fan") == "auto",
+      "per-tool part fans are generic fans; no [fan] -> no M106 card")
+check(len(d["lights"]) == 5, "per-tool neopixels listed")
+check(d["macros"].get("PRINT_START") is not None, "macros read from the real-style config")
+win.open_addon("stealthchanger"); wait(120)
+check(win.stack.currentWidget() is win.sc_dashboard, "StealthChanger dashboard opens")
+capture(win, "05-stealthchanger-dashboard")
+win.push(win.sc_controls); wait(120)
+check(not win.sc_controls.park.isEnabled(), "Park disabled when UNSELECT_TOOL is not registered")
+check([b._text for b in win.sc_controls.tool_buttons[:5]] == ["T0", "T1", "T2", "T3", "T4"],
+      "tool buttons show T0..T4")
+capture(win, "06-stealthchanger-controls")
+win.sc_controls.detail.material_btn.click(); wait(80)
+win.material_picker.hide()
+mp.active = ""
+check(wait_until(lambda: win._data["stealthchanger"]["active"] is None or win._data.get("active_extruder") is None),
+      "real format: unmount reflected")
 close(srv, win)
 
 # ── 4. failed print vs Klipper shutdown ───────────────────────────────────────

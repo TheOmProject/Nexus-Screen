@@ -27,6 +27,12 @@ controls with no explanation, and readings that did not match the tool in use.
   tool). Load/unload used to heat T0 (possibly docked) and then extrude with the active tool; it now
   heats the mounted tool, and a tool change during heating cancels the job without extruding. With
   no tool mounted, nozzle actions are disabled. Extrusion limits are read per extruder.
+- **StealthChanger tools were looked up under the wrong object name.** Current klipper-toolchanger
+  reports full object names (`tool_names: ["tool T0", …]`, `tool: "tool T0"`); the parser looked for
+  `"tool tool T0"`, so every tool's own data (its extruder, part fan) was ignored and the extruder was
+  guessed from the tool index — wrong whenever tools and extruders are not numbered alike — and the
+  screens showed "tool T0". Tools are now read from their real objects and shown as "T0"; bare names
+  ("T0") from older builds still work, and colour/material saved under either key are kept.
 - **Keypad crashed for tool heaters** (`KeyError` for `extruder1…N` labels); tool nozzles are labelled
   "Nozzle T2" etc.
 - **Capability queries were never retried.** If `/printer/gcode/help` or `configfile.settings`
@@ -48,8 +54,10 @@ controls with no explanation, and readings that did not match the tool in use.
   state: …`), once per change.
 
 #### Tests
-- `tests/test_stealthchanger_regressions.py` (75 checks): fake Moonraker over HTTP; conventional
-  printer, 5-tool StealthChanger, tool change while heating, no tool mounted, failed print vs Klipper
+- `tests/test_stealthchanger_regressions.py` (95 checks): fake Moonraker over HTTP whose
+  tool-changer fixture mirrors a real 5-tool StealthChanger object list (anonymised); conventional
+  printer, both klipper-toolchanger naming styles, non-sequential tool→extruder mapping, commands
+  missing on the printer (no UNSELECT_TOOL), tool change while heating, no tool mounted, failed print vs Klipper
   shutdown, view-only mode, link loss + Moonraker restart, Klippy disconnected, Klipper restart,
   capability retries, temperature updates, 800×480 captures, Qt stylesheet warnings.
 
