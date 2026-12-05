@@ -137,12 +137,14 @@ def main():
     if args.windowed or args.capture:
         win.show()
     else:
-        from nexus.splash import Handover, splash_pid
+        from nexus.splash import Handover, SplashWatch, full_repaint, splash_pid
+        repaint = lambda: full_repaint(win)  # noqa: E731
         if splash_pid():  # boot splash on screen: show the window when it has handed over
-            handover = Handover(win.showFullScreen)
+            handover = Handover(win.showFullScreen, repaint=repaint)
             source.data_updated.connect(handover.on_data)
         else:
             win.showFullScreen()
+            handover = SplashWatch(repaint)  # a splash that starts later is stopped; no frame of it stays
     source.start()
     if args.review:
         if args.review.startswith("open:"):

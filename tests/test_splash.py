@@ -251,6 +251,90 @@ check(rc == 0 and "Nexus Screen ready" in out,
 app_proc.send_signal(signal.SIGTERM)
 check(app_proc.wait(timeout=10) == 0, "app keeps running normally and quits cleanly")
 
+# 9. Nexus Video's player (…/nexus-video/player.py) — regression: it was not recognised as a splash, so the UI
+#    showed at once, never sent `ready`, the video drew over it until its time limit and its last frame stayed.
+from nexus.splash import SplashWatch, PLAYER_MARKERS  # noqa: E402
+
+NV_PLAYER = '''import os, sys, time, signal
+run, fb, ignore = sys.argv[1], sys.argv[2], sys.argv[3] == "ignore"
+os.makedirs(run, exist_ok=True)
+tmp = os.path.join(run, ".player.pid.%d" % os.getpid())
+open(tmp, "w").write(str(os.getpid())); os.replace(tmp, os.path.join(run, "player.pid"))
+stop = []
+signal.signal(signal.SIGTERM, lambda *_: stop.append("SIGTERM"))
+f = open(fb, "r+b")  # holds the framebuffer like the real player
+t0 = time.monotonic()
+while not stop and time.monotonic() - t0 < 30:
+    if not ignore and os.path.exists(os.path.join(run, "ready")):
+        stop.append("ready")
+    f.seek(0); f.write(b"V" * 64); f.flush(); time.sleep(0.05)
+open(os.path.join(run, "released"), "w").close()
+print("stopped:", stop[0] if stop else "time limit", flush=True)
+'''
+nv_dir = os.path.join(tmp, "nexus-video")
+os.makedirs(nv_dir, exist_ok=True)
+nv_player = os.path.join(nv_dir, "player.py")
+open(nv_player, "w").write(NV_PLAYER)
+check(b"nexus-video/player.py" in PLAYER_MARKERS, "Nexus Video's player is a recognised splash player")
+
+
+def nv_run(case, mode="normal"):
+    d = os.path.join(tmp, "nv-" + case)
+    os.makedirs(d, exist_ok=True)
+    fbp = os.path.join(d, "fb")
+    open(fbp, "wb").write(b"\0" * 64)
+    rdir = os.path.join(d, "run")
+    proc = subprocess.Popen([sys.executable, nv_player, rdir, fbp, mode], stdout=subprocess.PIPE, text=True)
+    until(lambda: os.path.exists(os.path.join(rdir, "player.pid")))
+    return proc, fbp, rdir
+
+
+q, nfb, nrd = nv_run("detect")
+check(splash_pid(nrd) == q.pid, "Nexus Video player detected as the running splash")
+r = subprocess.run([pre], env=dict(os.environ, NEXUS_FB=nfb), capture_output=True, text=True)
+check(r.returncode == 0, f"precheck lets Nexus Screen start while Nexus Video's player holds the screen ({r.stderr.strip()})")
+r = subprocess.run([os.path.join(nofuser, "bash"), pre], env=dict(os.environ, NEXUS_FB=nfb, PATH=nofuser),
+                   capture_output=True, text=True)
+check(r.returncode == 0, f"…also without fuser ({r.stderr.strip()})")
+shown, repaints = [], []
+h = Handover(lambda: shown.append(os.path.exists(os.path.join(nrd, "released"))), run_dir=nrd,
+             timeout_ms=30000, repaint=lambda: repaints.append(1))
+h.on_data({"connected": True})
+check(spin(lambda: shown and repaints, 5) and shown == [True], "Nexus Video: window shown after its release, then repainted")
+out = q.communicate(timeout=10)[0]
+check("stopped: ready" in out, f"Nexus Video player stopped because Nexus Screen sent 'ready' ({out.strip()})")
+
+q, nfb, nrd = nv_run("ignore", "ignore")  # a player that never honours `ready`
+shown = []
+h = Handover(lambda: shown.append(time.monotonic()), run_dir=nrd, timeout_ms=30000, repaint=lambda: None)
+t = time.monotonic()
+h.on_data({"connected": True})
+check(spin(lambda: shown, 5) and shown[0] - t < 2.6, "player ignoring 'ready': window shown within ~2 s anyway")
+out = q.communicate(timeout=10)[0]
+check(h.stopped_player == q.pid and "stopped: SIGTERM" in out, f"…and that player is stopped (recovery), not left drawing ({out.strip()})")
+
+repaints = []
+w = SplashWatch(lambda: repaints.append(1), run_dir=os.path.join(tmp, "nv-late", "run"), duration_ms=20000)
+q, nfb, nrd = nv_run("late")  # splash starting while the UI is already visible
+spin(lambda: q.poll() is not None, 10)  # keep the Qt event loop running: SplashWatch polls on a QTimer
+out = q.communicate(timeout=5)[0]
+check("stopped: ready" in out, f"UI already visible: a late splash is asked to stop at once ({out.strip()})")
+check(spin(lambda: repaints, 3), "…and the UI is fully repainted once it is gone (no video frame left on screen)")
+check(w.repaints == 1, f"one repaint pass per splash ({w.repaints})")
+
+q, nfb, nrd = nv_run("main", "normal")
+app_proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "main.py")], cwd=ROOT,
+                            env=dict(os.environ, NEXUS_SPLASH_DIR=nrd, QT_QPA_PLATFORM="offscreen"),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+t = time.monotonic()
+try:
+    out = q.communicate(timeout=25)[0]
+except subprocess.TimeoutExpired:
+    q.kill(); out = q.communicate()[0]
+check("stopped: ready" in out, f"real main.py hands over from Nexus Video's player ({time.monotonic() - t:.1f} s; {out.strip()})")
+app_proc.send_signal(signal.SIGTERM)
+check(app_proc.wait(timeout=10) == 0, "app keeps running and quits cleanly after the Nexus Video handover")
+
 subprocess.run(["rm", "-rf", tmp])
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)
