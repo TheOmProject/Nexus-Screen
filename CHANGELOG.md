@@ -42,6 +42,8 @@ controls with no explanation, and readings that did not match the tool in use.
   content is scaled from 444 design px; it now scales below 800×480 (unchanged at 800×480 and up).
 - **Installer reported a 32-bit OS on a 64-bit kernel as aarch64.** `bootstrap.sh` now checks
   `dpkg --print-architecture` and warns that armhf userland is not fully validated.
+- **`precheck.sh` let a second display client start when `fuser` was missing.** Without psmisc it
+  saw no framebuffer holders at all; it now falls back to `/proc/<pid>/fd`.
 - **Keypad crashed for tool heaters** (`KeyError` for `extruder1…N` labels); tool nozzles are labelled
   "Nozzle T2" etc.
 - **Capability queries were never retried.** If `/printer/gcode/help` or `configfile.settings`
@@ -63,7 +65,7 @@ controls with no explanation, and readings that did not match the tool in use.
   state: …`), once per change.
 
 #### Tests
-- `tests/test_stealthchanger_regressions.py` (108 checks): fake Moonraker over HTTP whose
+- `tests/test_stealthchanger_regressions.py` (110 checks): fake Moonraker over HTTP whose
   tool-changer fixture mirrors a real 5-tool StealthChanger object list (anonymised); conventional
   printer, both klipper-toolchanger naming styles, non-sequential tool→extruder mapping, commands
   missing on the printer (no UNSELECT_TOOL), tool change while heating, no tool mounted, failed print vs Klipper
