@@ -10,7 +10,7 @@ from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QApplication, QMainWindow, QStackedWidget, QWidget
 
 from nexus import theme
-from nexus.config import SCREEN_H, SCREEN_W, SIDEBAR_W, TOPBAR_H
+from nexus.config import SCREEN_H, SCREEN_W, SIDEBAR_W, TOPBAR_H, sy
 from nexus.moonraker import commands
 from nexus.screens.addon_common import nozzle_label
 from nexus.screens.baby_step import BabyStepScreen
@@ -52,7 +52,9 @@ from nexus.widgets.overlays import (ColourPicker, ErrorDialog, HeaterPicker, Key
 from nexus.widgets.sidebar import Sidebar
 from nexus.widgets.topbar import TopBar
 
-FULL_TOPBAR_H = 36
+# Fullscreen screens lay out 444 design px (480 - 36) scaled by sy(); a fixed 36 px bar pushed their bottom
+# row 12 px off a 480x320 display. 36 px at 800x480 and above (design unchanged), scaled below.
+FULL_TOPBAR_H = min(36, sy(36))
 BACK_W = 120        # visible Back key width (78 approved originally, then 112)
 BACK_TOUCH_W = 130  # touch target: 10 px past the key over the (non-interactive) status box edge
 BACK_TOUCH_H = 60   # visible 34 px within the top bar + 26 px over the non-interactive screen title

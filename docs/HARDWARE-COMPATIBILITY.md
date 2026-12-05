@@ -76,6 +76,7 @@ This document describes known hardware configurations and their compatibility st
 | SPI displays | NOT TESTED | NOT TESTED | NOT TESTED | NOT TESTED | `/dev/fb0` required; most SPI drivers do not expose one |
 | Debian 11 Bullseye | NOT SUPPORTED | NOT SUPPORTED | NOT SUPPORTED | NOT SUPPORTED | Installer blocks; `python3-pyqt6` not in Bullseye apt |
 | 32-bit ARM (armv7l) | NOT SUPPORTED | NOT SUPPORTED | NOT SUPPORTED | NOT SUPPORTED | Installer blocks; 64-bit aarch64 required |
+| 64-bit kernel + 32-bit OS (armhf userland) | RUNS — NOT VALIDATED | NOT TESTED | NOT TESTED | NOT TESTED | `uname -m` reports aarch64; observed running on one Voron 2.4 (Pi 4, Debian armhf PyQt6). Bootstrap warns since beta.7; 64-bit OS recommended |
 | Ubuntu 22.04 / other | CODE / SIMULATION | NOT TESTED | NOT TESTED | NOT TESTED | Preflight accepts; not physically tested |
 | Any display < 480×320 | NOT SUPPORTED | NOT SUPPORTED | NOT SUPPORTED | NOT SUPPORTED | Installer blocks with INSTALLATION BLOCKED |
 

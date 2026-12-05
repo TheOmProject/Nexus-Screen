@@ -211,9 +211,17 @@ case "$OS_ID" in
 esac
 
 # ── Architecture ──────────────────────────────────────────────────────────────
-ARCH="$(uname -m)"
+ARCH="$(uname -m)"                                                      # kernel architecture
+USERLAND="$(dpkg --print-architecture 2>/dev/null || printf 'unknown')"  # architecture of the installed OS
 case "$ARCH" in
-  aarch64|arm64) _check "Architecture" 0 "${ARCH} (Raspberry Pi / CB1)" ;;
+  aarch64|arm64)
+    if [ "$USERLAND" = "armhf" ]; then
+      # 64-bit kernel with a 32-bit Raspberry Pi OS: uname alone reports aarch64. Nexus Screen runs on Debian's
+      # armhf PyQt6, but this combination is not part of the validated hardware matrix.
+      _warn_check "Architecture" "${ARCH} kernel, 32-bit OS (armhf) — runs but not fully validated; 64-bit OS recommended"
+    else
+      _check "Architecture" 0 "${ARCH} (Raspberry Pi / CB1)"
+    fi ;;
   armv7l|armv6l)
     _check "Architecture" 1 "${ARCH} — 64-bit aarch64 required"
     ARCH_BLOCKED=true

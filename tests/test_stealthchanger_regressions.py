@@ -78,6 +78,8 @@ class FakePrinter:
         self.tools = tools
         self.naming = naming  # "object": tool_names ["tool T0"…] (current klipper-toolchanger); "bare": ["T0"…]
         self.extruder_map = extruder_map  # tool index -> extruder object (default: tool i -> i-th extruder)
+        self.toolhead_extruder = None  # set to model Klipper keeping the last extruder after a tool is parked
+        self.tc_status = "ready"
         self.extruders = ["extruder"] + [f"extruder{i}" for i in range(1, max(tools, 1))]
         self.webhooks = ("ready", "Printer is ready")
         self.print_state, self.print_msg = "standby", ""
@@ -120,7 +122,8 @@ class FakePrinter:
             return {"state": self.print_state, "message": self.print_msg, "filename": "",
                     "print_duration": 0.0, "total_duration": 0.0, "filament_used": 0.0, "info": {}}
         if name == "toolhead":
-            return {"extruder": self.active, "homed_axes": self.homed, "axis_minimum": [0, 0, -5, 0],
+            return {"extruder": self.toolhead_extruder if self.toolhead_extruder is not None else self.active,
+                    "homed_axes": self.homed, "axis_minimum": [0, 0, -5, 0],
                     "axis_maximum": [350, 350, 330, 0], "position": [10, 10, 10, 0], "max_velocity": 300,
                     "max_accel": 5000, "square_corner_velocity": 5}
         if name in self.temps:
@@ -131,7 +134,7 @@ class FakePrinter:
             return out
         if name == "toolchanger":
             n = self.tool_number()
-            return {"name": "toolchanger", "status": "ready", "tool": self.tool_name(n) if n >= 0 else None,
+            return {"name": "toolchanger", "status": self.tc_status, "tool": self.tool_name(n) if n >= 0 else None,
                     "tool_number": n, "detected_tool": None, "detected_tool_number": -1, "has_detection": False,
                     "tool_numbers": list(range(self.tools)), "tool_names": [self.tool_name(i) for i in range(self.tools)],
                     "params_safe_y": 120, "params_dropoff_path": [{"y": 9.5, "z": 4}]}
@@ -384,6 +387,17 @@ check(bare["tools"] == ["T0", "T1"] and bare["active"] == 1 and bare["details"][
       "bare tool names ('T0') still supported")
 none = sc_mod.parse({"toolchanger": {**real_tc, "tool_number": -1, "tool": None}})
 check(none["active"] is None, "tool_number -1: no active tool")
+from nexus.moonraker.client import active_extruder  # noqa: E402
+kept = {**objs, "toolhead": {"extruder": "extruder2"},
+        "toolchanger": {**real_tc, "tool_number": -1, "tool": None}}
+check(active_extruder(kept, sc_mod.parse(kept)) is None,
+      "no tool mounted although Klipper keeps the last extruder in toolhead.extruder -> no active extruder")
+changing = {**objs, "toolhead": {"extruder": "extruder"}, "toolchanger": {**real_tc, "status": "changing"}}
+check(active_extruder(changing, sc_mod.parse(changing)) is None, "tool change in progress -> no active extruder")
+mismatch = {**objs, "toolhead": {"extruder": "extruder3"}, "toolchanger": real_tc}  # T1 says [extruder]
+check(active_extruder(mismatch, sc_mod.parse(mismatch)) is None, "tool/extruder disagreement -> fail safe (None)")
+agree = {**objs, "toolhead": {"extruder": "extruder"}, "toolchanger": real_tc}
+check(active_extruder(agree, sc_mod.parse(agree)) == "extruder", "tool and toolhead agree -> that extruder")
 
 mp = FakePrinter(tools=5, extruder_map={0: "extruder1", 1: "extruder"})
 mp.active = "extruder"  # tool T1 mounted, which drives [extruder]
@@ -414,9 +428,29 @@ check([b._text for b in win.sc_controls.tool_buttons[:5]] == ["T0", "T1", "T2", 
 capture(win, "06-stealthchanger-controls")
 win.sc_controls.detail.material_btn.click(); wait(80)
 win.material_picker.hide()
+# Klipper keeps [extruder] in toolhead.extruder after T1 is parked: nothing may heat or extrude
+mp.toolhead_extruder = "extruder"
 mp.active = ""
-check(wait_until(lambda: win._data["stealthchanger"]["active"] is None or win._data.get("active_extruder") is None),
-      "real format: unmount reflected")
+check(wait_until(lambda: win._data["stealthchanger"]["active"] is None), "parked: tool changer reports no tool")
+check(win._data.get("active_extruder") is None and win._data.get("nozzle") is None,
+      "parked + stale toolhead.extruder: no active extruder, no nozzle reading")
+n = len(mp.scripts)
+win._reset_to(win.home); win.push(win.temperature_screen); wait(100)
+check(not any(t.isEnabled() for t in win.temperature_screen.preset_tiles), "parked + stale: presets disabled")
+check(not win.temperature_screen.cards["extruder"].isVisible(), "parked + stale: no nozzle card")
+check(not win.filament_job.start("Loading", 50, 5, temp=220), "parked + stale: filament load refused")
+win.home.temps.set_data(win._data)
+check(win.home.temps._active is None, "parked + stale: Home nozzle tile not editable")
+wait(300)
+check(not any("SET_HEATER_TEMPERATURE HEATER=extruder" in s_ for s_ in mp.scripts[n:]),
+      f"parked + stale: no heater command sent ({mp.scripts[n:]})")
+mp.toolhead_extruder = None
+mp.tc_status = "changing"
+mp.active = "extruder2"
+check(wait_until(lambda: win._data.get("stealthchanger", {}).get("status") == "changing"), "tool change in progress seen")
+check(win._data.get("active_extruder") is None, "tool change in progress: nozzle actions off")
+mp.tc_status = "ready"
+check(wait_until(lambda: win._data.get("active_extruder") == "extruder2"), "after the change: mounted tool's extruder")
 close(srv, win)
 
 # ── 4. failed print vs Klipper shutdown ───────────────────────────────────────

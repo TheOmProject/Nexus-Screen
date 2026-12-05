@@ -100,12 +100,21 @@ def _fmt_eta(seconds):
     return f"{m // 60}h {m % 60:02d}m left" if m >= 60 else f"{m}m left"
 
 
-def active_extruder(status):
-    """Extruder object driving the toolhead: toolhead.extruder ('extruder', 'extruder3'…). On a tool changer
-    with no tool mounted Klipper reports '' -> None. Printers without a toolhead report fall back to
-    'extruder' so single-extruder printers keep working."""
+def active_extruder(status, tools=None):
+    """Extruder of the mounted tool, or None when nozzle actions must stay off.
+
+    Without a tool changer: toolhead.extruder ('extruder'…; printers without a toolhead report fall back to
+    'extruder'). With one (`tools` = stealthchanger.parse result) the tool changer is the source of truth,
+    because Klipper keeps the last extruder in toolhead.extruder after a tool is parked: no mounted tool,
+    a tool change in progress, or a tool whose extruder disagrees with toolhead.extruder all give None."""
     name = (status.get("toolhead") or {}).get("extruder", "extruder")
-    return name if name and is_extruder(name) else None
+    name = name if name and is_extruder(name) else None
+    if not tools:
+        return name
+    if tools.get("status") == "changing" or tools.get("active") is None:
+        return None
+    tool_ext = tools["details"][tools["active"]].get("extruder")
+    return name if name and tool_ext == name else None
 
 
 def normalise(status, chamber_obj, tool_meta=None):
@@ -117,7 +126,8 @@ def normalise(status, chamber_obj, tool_meta=None):
     hooks = status.get("webhooks", {})
     ps = status.get("print_stats", {})
     vsd = status.get("virtual_sdcard", {})
-    active = active_extruder(status)
+    tools = stealthchanger.parse(status, tool_meta or {})
+    active = active_extruder(status, tools)
     ext = status.get(active, {}) if active else {}
     bed = status.get("heater_bed", {})
     state = ps.get("state", "standby")
@@ -168,7 +178,7 @@ def normalise(status, chamber_obj, tool_meta=None):
         "extruder": {"pa": ext.get("pressure_advance"), "can_extrude": bool(ext.get("can_extrude")),
                      "velocity": abs((status.get("motion_report") or {}).get("live_extruder_velocity") or 0.0),
                      "flow": status.get("gcode_move", {}).get("extrude_factor")},
-        "stealthchanger": stealthchanger.parse(status, tool_meta or {}),
+        "stealthchanger": tools,
         "boxturtle": boxturtle.parse(status),
     }
 

@@ -33,6 +33,15 @@ controls with no explanation, and readings that did not match the tool in use.
   guessed from the tool index — wrong whenever tools and extruders are not numbered alike — and the
   screens showed "tool T0". Tools are now read from their real objects and shown as "T0"; bare names
   ("T0") from older builds still work, and colour/material saved under either key are kept.
+- **A parked tool could still be treated as mounted.** Klipper keeps the last extruder in
+  `toolhead.extruder` after a tool is parked; the active extruder now comes from the tool changer.
+  No mounted tool, a tool change in progress, or a tool/extruder mismatch disable every nozzle
+  action (fail safe), so presets and Filament load never heat a docked tool.
+- **480×320: bottom-row buttons were off screen** on fullscreen screens (Temperature, System,
+  Firmware, Tools, Printer, Startup Video). The fullscreen top bar was a fixed 36 px while the
+  content is scaled from 444 design px; it now scales below 800×480 (unchanged at 800×480 and up).
+- **Installer reported a 32-bit OS on a 64-bit kernel as aarch64.** `bootstrap.sh` now checks
+  `dpkg --print-architecture` and warns that armhf userland is not fully validated.
 - **Keypad crashed for tool heaters** (`KeyError` for `extruder1…N` labels); tool nozzles are labelled
   "Nozzle T2" etc.
 - **Capability queries were never retried.** If `/printer/gcode/help` or `configfile.settings`
@@ -54,7 +63,7 @@ controls with no explanation, and readings that did not match the tool in use.
   state: …`), once per change.
 
 #### Tests
-- `tests/test_stealthchanger_regressions.py` (95 checks): fake Moonraker over HTTP whose
+- `tests/test_stealthchanger_regressions.py` (108 checks): fake Moonraker over HTTP whose
   tool-changer fixture mirrors a real 5-tool StealthChanger object list (anonymised); conventional
   printer, both klipper-toolchanger naming styles, non-sequential tool→extruder mapping, commands
   missing on the printer (no UNSELECT_TOOL), tool change while heating, no tool mounted, failed print vs Klipper

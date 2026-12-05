@@ -109,6 +109,16 @@ test_debian12_passes() {
   fi
 }
 
+# ── test: 32-bit OS on a 64-bit kernel is reported, not labelled aarch64 ──────
+test_armhf_userland_reported() {
+  if grep -q 'dpkg --print-architecture' "${BOOTSTRAP}" && \
+     grep -q 'USERLAND" = "armhf"' "${BOOTSTRAP}"; then
+    _pass "armhf userland on aarch64 kernel detected (uname -m reports the kernel only)"
+  else
+    _fail "armhf userland" "bootstrap.sh must check dpkg --print-architecture"
+  fi
+}
+
 # ── test: 32-bit arch blocked ─────────────────────────────────────────────────
 test_32bit_arch_blocked() {
   if grep -q 'armv7l|armv6l' "${BOOTSTRAP}" && \
@@ -258,6 +268,7 @@ printf '==========================================\n\n'
 
 test_debian11_blocked
 test_debian12_passes
+test_armhf_userland_reported
 test_32bit_arch_blocked
 test_resolution_blocked
 test_resolution_minimum_accepted
