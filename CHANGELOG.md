@@ -15,6 +15,12 @@ Reported on a Voron 2.4 with a 5-tool StealthChanger: a generic error on screen,
 controls with no explanation, and readings that did not match the tool in use.
 
 #### Fixed
+- **Nexus Video's boot splash was not recognised: the UI never appeared after boot** (found on the
+  physical Voron). `splash_pid()` and `precheck.sh` only knew `splash/player.py`, so with Nexus Video
+  the window was shown at once, `ready` was never sent, the video drew over the UI for its full 90 s
+  and its last frame stayed on screen (linuxfb repaints only changed regions). Both players are now
+  recognised; a player that ignores `ready` for 2 s is stopped and the window shown; the UI is fully
+  repainted after a splash, including one that starts while the UI is already visible.
 - **A failed print was treated as a Klipper failure.** `print_stats.state == "error"` (e.g. a
   tool-changer macro aborting the job, "Tool not detected … Aborting the print") was mapped to the
   Klipper `error` state: the "Error Detected — Klipper reported an error" dialog offered *Restart
