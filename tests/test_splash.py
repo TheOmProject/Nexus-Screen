@@ -202,7 +202,12 @@ def spin(cond, s=5):
 
 p, fb, rd = run("handover")
 until(lambda: os.path.exists(os.path.join(rd, "player.pid")))
+pid_text = open(os.path.join(rd, "player.pid")).read()
+check(pid_text.strip().isdigit(), f"player.pid is complete as soon as it exists (atomic write; got {pid_text!r})")
 check(splash_pid(rd) == p.pid, "Nexus Screen detects the running splash")
+src = open(os.path.join(ROOT, "splash", "player.py")).read()
+check('open(os.path.join(self.run, "player.pid"), "w")' not in src and "os.replace(" in src,
+      "player.pid is never written in place (written to a temp file, then renamed)")
 check(splash_pid(os.path.join(tmp, "nowhere")) is None, "no splash: normal start (window shown at once)")
 shown = []
 h = Handover(lambda: shown.append(os.path.exists(os.path.join(rd, "released"))), run_dir=rd, timeout_ms=30000)

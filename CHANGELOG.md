@@ -44,6 +44,9 @@ controls with no explanation, and readings that did not match the tool in use.
   `dpkg --print-architecture` and warns that armhf userland is not fully validated.
 - **`precheck.sh` let a second display client start when `fuser` was missing.** Without psmisc it
   saw no framebuffer holders at all; it now falls back to `/proc/<pid>/fd`.
+- **Splash hand-over race: `player.pid` was written in place.** For a moment it existed but was empty,
+  which Nexus Screen read as "no splash" and could show its window over a splash still drawing (seen
+  under ARM emulation; possible on a slow boot). Written to a temp file and renamed.
 - **Keypad crashed for tool heaters** (`KeyError` for `extruder1…N` labels); tool nozzles are labelled
   "Nozzle T2" etc.
 - **Capability queries were never retried.** If `/printer/gcode/help` or `configfile.settings`

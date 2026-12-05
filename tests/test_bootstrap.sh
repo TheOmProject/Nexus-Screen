@@ -200,10 +200,24 @@ test_nv_failure_ns_works() {
   fi
 }
 
+# ── dry run with a given kernel / OS architecture (shims for uname -m and dpkg) ──────
+# The real host may be x86_64, arm64 or an emulated armv7l; the architecture gate must not decide whether the
+# rest of the dry run is tested, and each architecture combination is checked explicitly below.
+_dryrun_as() {  # kernel_arch userland_arch -> stdout+stderr of bootstrap --dry-run --yes; sets DRY_EC
+  local shim real_uname real_dpkg
+  shim="$(mktemp -d)"; real_uname="$(command -v uname)"; real_dpkg="$(command -v dpkg || true)"
+  printf '#!/bin/sh\n[ "$1" = "-m" ] && { echo %s; exit 0; }\nexec %s "$@"\n' "$1" "$real_uname" > "$shim/uname"
+  printf '#!/bin/sh\n[ "$1" = "--print-architecture" ] && { echo %s; exit 0; }\n[ -n "%s" ] && exec %s "$@"\nexit 1\n' \
+    "$2" "$real_dpkg" "$real_dpkg" > "$shim/dpkg"
+  chmod +x "$shim/uname" "$shim/dpkg"
+  DRY_OUT="$(PATH="$shim:$PATH" bash "${BOOTSTRAP}" --dry-run --yes 2>&1)" && DRY_EC=$? || DRY_EC=$?
+  rm -rf "$shim"
+}
+
 # ── test: --dry-run exits 0 and prints plan ───────────────────────────────────
 test_dryrun_exits_ok() {
   local out ec
-  out="$(bash "${BOOTSTRAP}" --dry-run --yes 2>&1)" && ec=$? || ec=$?
+  _dryrun_as aarch64 arm64; out="$DRY_OUT"; ec="$DRY_EC"
   if [ "$ec" = "0" ] && printf '%s' "$out" | grep -q "Dry run complete"; then
     _pass "--dry-run exits 0 and prints 'Dry run complete'"
   else
@@ -214,12 +228,32 @@ test_dryrun_exits_ok() {
 # ── test: --dry-run preflight passes on this machine (Bookworm aarch64) ───────
 test_dryrun_preflight_passes() {
   local out ec
-  out="$(bash "${BOOTSTRAP}" --dry-run --yes 2>&1)" && ec=$? || ec=$?
+  _dryrun_as aarch64 arm64; out="$DRY_OUT"; ec="$DRY_EC"
   if printf '%s' "$out" | grep -q "System meets minimum requirements"; then
-    _pass "--dry-run preflight passes on this Bookworm aarch64 machine"
+    _pass "--dry-run preflight passes (aarch64 kernel, arm64 OS)"
   else
     _fail "dry-run preflight passes" \
       "exit=${ec}; 'System meets minimum requirements' not in output"
+  fi
+}
+
+# ── test: 64-bit kernel + 32-bit OS (the reported Voron 2.4): warned, not blocked, not called aarch64 ──
+test_dryrun_armhf_on_aarch64_warns() {
+  _dryrun_as aarch64 armhf
+  if printf '%s' "$DRY_OUT" | grep -q "32-bit OS (armhf)" && ! printf '%s' "$DRY_OUT" | grep -q "Architecture: aarch64 — a 32-bit"      && ! printf '%s' "$DRY_OUT" | grep -q "aarch64 (Raspberry Pi / CB1)"; then
+    _pass "aarch64 kernel + armhf OS: warning shown, not reported as plain aarch64"
+  else
+    _fail "armhf on aarch64" "expected the armhf warning (exit=${DRY_EC})"
+  fi
+}
+
+# ── test: 32-bit kernel (armv7l) is blocked in a real dry run ─────────────────
+test_dryrun_armv7l_blocked() {
+  _dryrun_as armv7l armhf
+  if [ "$DRY_EC" != "0" ] && printf '%s' "$DRY_OUT" | grep -q "INSTALLATION BLOCKED"      && printf '%s' "$DRY_OUT" | grep -q "Architecture: armv7l"; then
+    _pass "armv7l kernel: dry run blocked with the architecture reason"
+  else
+    _fail "armv7l blocked" "exit=${DRY_EC}; INSTALLATION BLOCKED / architecture reason missing"
   fi
 }
 
@@ -281,6 +315,8 @@ test_tty_used_for_prompts
 test_nv_failure_ns_works
 test_dryrun_exits_ok
 test_dryrun_preflight_passes
+test_dryrun_armhf_on_aarch64_warns
+test_dryrun_armv7l_blocked
 test_without_video_flag
 test_moonraker_no_duplicate
 test_blocked_message_format
