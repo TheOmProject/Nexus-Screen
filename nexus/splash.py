@@ -20,6 +20,10 @@ import signal
 from PyQt6.QtCore import QObject, QTimer
 
 RUN_DIR = os.environ.get("NEXUS_SPLASH_DIR", "/run/nexus-splash")
+# Hand-over protocol this release answers. Nexus Video's player reads this line (it does not import the module)
+# and refuses to draw when it is missing or lower than it needs, so updating Nexus Video before Nexus Screen
+# never leaves a video frame frozen over the UI. 2 = recognises nexus-video/player.py (v0.2.0-beta.7).
+HANDOVER_PROTOCOL = 2
 # command-line markers of the splash players that implement the protocol (keep in sync with deploy/precheck.sh)
 PLAYER_MARKERS = (b"splash/player.py", b"nexus-video/player.py")
 

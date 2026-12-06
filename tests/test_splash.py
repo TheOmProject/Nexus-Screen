@@ -335,6 +335,30 @@ check("stopped: ready" in out, f"real main.py hands over from Nexus Video's play
 app_proc.send_signal(signal.SIGTERM)
 check(app_proc.wait(timeout=10) == 0, "app keeps running and quits cleanly after the Nexus Video handover")
 
+# 10. Nexus Screen must start whatever state Nexus Video is in, and must declare its hand-over protocol
+#     (Nexus Video >= 0.1.2 reads HANDOVER_PROTOCOL from nexus/splash.py and does not draw below 2).
+import re as _re  # noqa: E402
+from nexus.splash import splash_pid  # noqa: E402
+
+src = open(os.path.join(ROOT, "nexus", "splash.py"), encoding="utf-8").read()
+m = _re.search(r"^HANDOVER_PROTOCOL\s*=\s*(\d+)", src, _re.M)
+check(m and int(m.group(1)) >= 2, "nexus/splash.py declares HANDOVER_PROTOCOL >= 2 as a plain line Nexus Video can read")
+
+for case, content in (("dead", "999999"), ("empty", ""), ("garbage", "not-a-pid")):
+    d = os.path.join(tmp, "nv-fail-" + case)
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "player.pid"), "w").write(content)
+    check(splash_pid(d) is None, f"player.pid {case!r} (Nexus Video crashed or never started): no splash, UI shows at once")
+
+d = os.path.join(tmp, "nv-fail-norun")
+app_proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "main.py")], cwd=ROOT,
+                            env=dict(os.environ, NEXUS_SPLASH_DIR=d, QT_QPA_PLATFORM="offscreen"),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(6)
+check(app_proc.poll() is None, "main.py starts and keeps running with no Nexus Video at all (no run directory)")
+app_proc.send_signal(signal.SIGTERM)
+check(app_proc.wait(timeout=10) == 0, "…and quits cleanly")
+
 subprocess.run(["rm", "-rf", tmp])
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)
