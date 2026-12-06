@@ -87,6 +87,12 @@ controls with no explanation, and readings that did not match the tool in use.
   repository: it is kept as `*.bootstrap-backup-<date>` (custom content beyond `packs/custom` and
   `config.json` used to be lost).
 
+#### Fixed (update manager)
+- **Moonraker warned "not permitted to restart service 'nexus-video'/'nexus-sounds'".** `bootstrap.sh`
+  registered both with `managed_services`, which needs an entry in `moonraker.asvc`; neither needs it (the
+  boot player only runs at boot, Nexus Sounds is a user service). The blocks no longer set it. Existing
+  installs: delete the `managed_services:` line of those two sections in `moonraker.conf` to clear the warning.
+
 #### Added
 - **Splash hand-over protocol declared for Nexus Video** (`HANDOVER_PROTOCOL = 2` in `nexus/splash.py`).
   Nexus Video ≥ 0.1.2 reads it before drawing and skips the animation with an older Nexus Screen, so

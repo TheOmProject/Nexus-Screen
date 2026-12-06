@@ -319,6 +319,15 @@ test_bootstrap_keeps_replaced_dirs() {
   fi
 }
 
+test_no_managed_services() {
+  local f; f="$(dirname "$0")/../deploy/bootstrap.sh"
+  if grep -q '^managed_services:' "$f"; then
+    _fail "No managed_services in update_manager blocks" "Moonraker warns unless the service is in moonraker.asvc"
+  else
+    _pass "No managed_services in update_manager blocks (no Moonraker asvc warning)"
+  fi
+}
+
 # ── run all tests ─────────────────────────────────────────────────────────────
 printf '\nNexus Screen — Bootstrap Installer Tests\n'
 printf '==========================================\n\n'
@@ -344,6 +353,7 @@ test_blocked_message_format
 test_noninteractive_defaults
 test_no_eval_in_deploy_scripts
 test_bootstrap_keeps_replaced_dirs
+test_no_managed_services
 
 echo ""
 printf 'Results: \033[32m%d passed\033[0m' "$PASS"

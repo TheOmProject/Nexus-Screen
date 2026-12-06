@@ -661,7 +661,6 @@ path: ${NV_DIR}
 origin: ${NV_REPO}
 primary_branch: main
 is_system_service: False
-managed_services: nexus-video
 UMEOF
       _green "Nexus Video registered."
     else
@@ -681,7 +680,6 @@ path: ${NSO_DIR}
 origin: ${NSO_REPO}
 primary_branch: main
 is_system_service: False
-managed_services: nexus-sounds
 UMEOF
       _green "Nexus Sounds registered."
     else

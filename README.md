@@ -191,13 +191,14 @@ path: ~/nexus-video
 origin: https://github.com/TheOmProject/Nexus-Video.git
 primary_branch: main
 is_system_service: False
-managed_services: nexus-video
 ```
 
 You can then update from the **Update Manager** panel in Mainsail or Fluidd.
 **Update Nexus Screen before Nexus Video** (Nexus Video 0.1.2 needs Nexus Screen v0.2.0-beta.7; in the other
 order it simply skips the boot animation until Nexus Screen is updated). Nexus Sounds updates independently.
-Moonraker does not restart Nexus Screen by itself; after updating it, restart the service (or reboot):
+Do not add `managed_services` to these blocks: without an entry in `moonraker.asvc` Moonraker only shows a
+warning, and none of the three needs it. Moonraker does not restart Nexus Screen by itself; after updating it,
+restart the service (or reboot):
 
 ```bash
 sudo systemctl restart nexus-screen
