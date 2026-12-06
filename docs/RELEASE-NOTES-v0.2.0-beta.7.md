@@ -83,6 +83,21 @@ To return to the update branch later: `git checkout main && git pull --ff-only`.
   (PWM) or on/off control.
 - Home shows each tool's own temperature in the StealthChanger section.
 
-## Known issues (open)
+## Nexus Video, Nexus Sounds and update order
 
-- None of the issues recorded during the StealthChanger validation remain open.
+- Update **Nexus Screen first**, then Nexus Video 0.1.2. Nexus Screen declares `HANDOVER_PROTOCOL = 2`;
+  Nexus Video 0.1.2 checks it at every boot and, with an older Nexus Screen, skips the animation instead of
+  drawing over the UI. Either order is therefore safe; only the animation waits for Nexus Screen.
+- Nexus Screen starts whatever state Nexus Video is in (not installed, crashed, stale `player.pid`, a
+  player that ignores the hand-over).
+- Nexus Sounds is independent of both.
+- Moonraker does not restart Nexus Screen after an update: `sudo systemctl restart nexus-screen` or reboot.
+- If you installed a pre-release build of beta.7 by hand and Moonraker reports *would clobber existing tag*,
+  delete the local tag once: `git -C ~/nexus-screen tag -d v0.2.0-beta.7`, then update again.
+
+## Known issues and limitations
+
+- The chamber, output_pin light and per-tool temperature changes are validated in simulation and on a
+  single-extruder printer; on a tool changer they await field confirmation.
+- 64-bit kernel with a 32-bit (armhf) OS runs, but is not a validated configuration; the installer warns.
+- Webcam and Timelapse screens are placeholders.

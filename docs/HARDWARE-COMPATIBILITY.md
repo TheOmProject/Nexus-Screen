@@ -22,6 +22,20 @@ This document describes known hardware configurations and their compatibility st
 
 ---
 
+## v0.2.0-beta.7 / Nexus Video 0.1.2 validation summary
+
+| Configuration | What was verified | Status |
+|---|---|---|
+| Voron Micron — Pi 4, Debian 12 **arm64**, 800×480 RGB565, single extruder, neopixel, chamber heater | beta.7 + NV 0.1.2 installed; controls and navigation, temperatures and sensors, fans and lighting, full reboot, Nexus Video animation and automatic hand-over to Nexus Screen, checked by the owner on the printer | **PHYSICALLY VERIFIED** |
+| Voron 2.4 + 5-tool StealthChanger — Pi 4, aarch64 kernel + **armhf** userland, 800×480 32 bpp | Pre-release beta.7 build: boot and hand-over (two full reboots), tool-changer readings and safety locks, controls with commands enabled. Chamber detection, output_pin lights and per-tool temperatures on Home: not yet on this printer | **PHYSICALLY VERIFIED** (partial) |
+| Debian 12 container (amd64), same Python/PyQt6/numpy versions as the printers | All Nexus Screen and Nexus Video suites, installer dry-runs, update from beta.6 / NV 0.1.1 | **CODE / SIMULATION VERIFIED** |
+| Debian 12 armhf under QEMU | Suites of the pre-release build (not re-run on the final commits) | **CODE / SIMULATION VERIFIED** |
+
+Not physically verified in this release: tool changers other than the StealthChanger above, output_pin lights
+(validated only in simulation), 480×320 displays.
+
+---
+
 ## Raspberry Pi 4 (2 GB) — 800×480 RGB565 — Debian 12 Bookworm
 
 **This machine.**

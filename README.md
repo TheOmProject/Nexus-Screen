@@ -195,7 +195,9 @@ managed_services: nexus-video
 ```
 
 You can then update from the **Update Manager** panel in Mainsail or Fluidd.
-After updating Nexus Screen, restart the service:
+**Update Nexus Screen before Nexus Video** (Nexus Video 0.1.2 needs Nexus Screen v0.2.0-beta.7; in the other
+order it simply skips the boot animation until Nexus Screen is updated). Nexus Sounds updates independently.
+Moonraker does not restart Nexus Screen by itself; after updating it, restart the service (or reboot):
 
 ```bash
 sudo systemctl restart nexus-screen
@@ -250,7 +252,7 @@ This is a **public beta**. The following are known limitations in v0.2.0-beta.7:
 - **Boot splash requires separate media build** — see `docs/SPLASH.md`; the splash media is not
   distributed in the repository and must be built from the source assets
 - **Webcam and Timelapse screens are present but non-functional** — UI placeholder only; no stream or timelapse control in this release
-- **Moonraker Update Manager integration is documented but not end-to-end tested** — the verified update path in this release is `git pull` + `sudo systemctl restart nexus-screen`
+- **Moonraker Update Manager** — the update path (`git fetch` + fast-forward of `main`) is tested from beta.6 in the validation environment; the restart after an update is manual (`sudo systemctl restart nexus-screen`)
 - **No multi-printer support** — connects to a single Moonraker instance on `localhost:7125`
 
 ---

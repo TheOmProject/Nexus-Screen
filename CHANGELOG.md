@@ -77,7 +77,21 @@ controls with no explanation, and readings that did not match the tool in use.
 - `Could not parse stylesheet of object QLabel` warning (QColor interpolated into QSS in the video
   preview).
 
+#### Security
+- Root deploy scripts (`install.sh`, `commands.sh`, `rollback.sh`, `splash.sh`) resolved the user's home
+  with `eval echo "~$OWNER"`; they now use `getent passwd` (no shell evaluation of the user name).
+- Text parameters of printer commands (LED, fan, lane, colour, material, mesh profile…) can no longer
+  carry a line break, so they cannot add G-code lines to the operation they belong to. The console
+  script (typed by the user, `--allow-commands` only) stays multi-line.
+- `bootstrap.sh` no longer deletes an existing `~/nexus-video` / `~/nexus-sounds` that has no git
+  repository: it is kept as `*.bootstrap-backup-<date>` (custom content beyond `packs/custom` and
+  `config.json` used to be lost).
+
 #### Added
+- **Splash hand-over protocol declared for Nexus Video** (`HANDOVER_PROTOCOL = 2` in `nexus/splash.py`).
+  Nexus Video ≥ 0.1.2 reads it before drawing and skips the animation with an older Nexus Screen, so
+  updating the two in either order can no longer freeze the screen. Nexus Screen starts normally whatever
+  state Nexus Video is in (missing, crashed, stale `player.pid`).
 - Top bar shows `· View only` when printer commands are disabled; the Control page explains greyed
   controls (disconnected / view-only / Klipper not ready / reading capabilities).
 - Journal lines on connection and Klipper state changes (`nexus: moonraker: …`, `nexus: klipper
@@ -90,6 +104,16 @@ controls with no explanation, and readings that did not match the tool in use.
   missing on the printer (no UNSELECT_TOOL), tool change while heating, no tool mounted, failed print vs Klipper
   shutdown, view-only mode, link loss + Moonraker restart, Klippy disconnected, Klipper restart,
   capability retries, temperature updates, 800×480 captures, Qt stylesheet warnings.
+
+- `tests/test_splash.py` §10: protocol declaration, dead/empty/garbage `player.pid`, start without any
+  splash run directory. `tests/test_bootstrap.sh`: no `eval` in deploy scripts, replaced directories kept.
+
+#### Compatibility
+| Component | Works with Nexus Screen v0.2.0-beta.7 | Notes |
+|---|---|---|
+| Nexus Video 0.1.2 | Yes (required pairing) | Update Nexus Screen first; with an older Nexus Screen, 0.1.2 skips the animation |
+| Nexus Video 0.1.1 | Yes | Hand-over recognised; a splash that ignores `ready` is stopped after 2 s |
+| Nexus Sounds | Yes | Independent; only watches `player.pid` / `released` |
 
 #### Also included since beta.6
 Custom media auto-discovery for Sounds and Video, Settings grid/Sounds tile fixes, bootstrap
