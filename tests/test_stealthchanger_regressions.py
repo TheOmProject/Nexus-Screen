@@ -604,6 +604,11 @@ capture(win, "11-home-no-chamber-per-tool-temps")
 check(src._valid("set_pin", {"pin": "caselight", "value": 0.4}), "SET_PIN accepted for the detected caselight")
 check(not src._valid("set_pin", {"pin": "beeper", "value": 1.0}), "SET_PIN refused for a pin that is not a light")
 check(not src._valid("set_pin", {"pin": "caselight", "value": 1.5}), "SET_PIN refused above the pin's scale")
+_led = {"r": 1.0, "g": 0.5, "b": 0.0}
+check(src._valid("set_led", {"led": "T0", **_led}), "SET_LED accepted for a plain LED name")
+for bad in ("T0\nG28", "T0\rM112", "T0\0"):
+    check(not src._valid("set_led", {"led": bad, **_led}), f"text parameter with a line break refused (no extra G-code line): {bad!r}")
+check(src._valid("console", {"script": "M117 a\nM117 b"}), "console script may still be several lines (user typed, --allow-commands)")
 win.push(win.lighting_screen); wait(80)
 cards = [c for c in win.lighting_screen.cards if c.isVisible()]
 pin_card = next((c for c in win.lighting_screen.cards if c.light and c.light["id"] == "output_pin caselight"), None)

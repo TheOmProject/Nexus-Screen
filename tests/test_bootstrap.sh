@@ -298,6 +298,27 @@ test_noninteractive_defaults() {
   fi
 }
 
+# ── security: root scripts never eval user names; replaced dirs are kept, not deleted ──
+test_no_eval_in_deploy_scripts() {
+  local d; d="$(dirname "$0")/../deploy"
+  if grep -n 'eval ' "$d"/*.sh >/dev/null 2>&1; then
+    _fail "No eval in deploy scripts" "$(grep -n 'eval ' "$d"/*.sh | head -3)"
+  else
+    _pass "No eval in deploy scripts (home directory via getent passwd)"
+  fi
+}
+
+test_bootstrap_keeps_replaced_dirs() {
+  local f; f="$(dirname "$0")/../deploy/bootstrap.sh"
+  if grep -q 'rm -rf "${NV_DIR}"\|rm -rf "${NSO_DIR}"' "$f"; then
+    _fail "Bootstrap keeps replaced Video/Sounds dirs" "rm -rf of NV_DIR/NSO_DIR found"
+  elif [ "$(grep -c 'bootstrap-backup-' "$f")" -ge 2 ]; then
+    _pass "Bootstrap keeps replaced Video/Sounds dirs as *.bootstrap-backup-*"
+  else
+    _fail "Bootstrap keeps replaced Video/Sounds dirs" "no bootstrap-backup move found"
+  fi
+}
+
 # ── run all tests ─────────────────────────────────────────────────────────────
 printf '\nNexus Screen — Bootstrap Installer Tests\n'
 printf '==========================================\n\n'
@@ -321,6 +342,8 @@ test_without_video_flag
 test_moonraker_no_duplicate
 test_blocked_message_format
 test_noninteractive_defaults
+test_no_eval_in_deploy_scripts
+test_bootstrap_keeps_replaced_dirs
 
 echo ""
 printf 'Results: \033[32m%d passed\033[0m' "$PASS"

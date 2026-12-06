@@ -21,7 +21,8 @@ if [ -n "${SUDO_USER:-}" ]; then
 else
     OWNER="$(id -un)"
 fi
-HOME_DIR="$(eval echo "~$OWNER")"
+HOME_DIR="$(getent passwd "$OWNER" | cut -d: -f6)"   # no eval: OWNER is never run through the shell
+[ -n "$HOME_DIR" ] || { echo "ABORT: no home directory for user $OWNER" >&2; exit 1; }
 PY="$HOME_DIR/nexus-screen-env/bin/python"
 NEXUS_SPLASH_DIR="$HOME_DIR/nexus-splash"
 MEDIA="$NEXUS_SPLASH_DIR/build"

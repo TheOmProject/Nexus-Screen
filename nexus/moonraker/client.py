@@ -558,6 +558,11 @@ class MoonrakerClient(QObject):
             return False
         if not commands.state_allows(key, self._last["state"]):
             return False
+        # one operation = the lines of its template: a text value (LED, lane, material, profile…) must not
+        # smuggle extra G-code lines in; only the console script and the generated extrude moves are multi-line
+        for name, value in params.items():
+            if name not in ("script", "moves") and isinstance(value, str) and any(c in value for c in "\r\n\0"):
+                return False
         if key in ("set_heater", "pid_tune"):
             return self._target_ok(params["heater"], params["target"]) and (key != "pid_tune" or params["target"] > 0)
         if key == "extrude":

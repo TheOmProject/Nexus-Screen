@@ -505,7 +505,10 @@ if $INSTALL_NV; then
       # Preserve packs/custom and config.json
       [ -d "${NV_DIR}/packs/custom" ] && cp -a "${NV_DIR}/packs/custom/." "${_NV_TMP}/packs/custom/"
       [ -f "${NV_DIR}/config.json"  ] && cp -a "${NV_DIR}/config.json"     "${_NV_TMP}/config.json"
-      rm -rf "${NV_DIR}"
+      # keep the old directory (any other custom content) instead of deleting it
+      _NV_OLD="${NV_DIR}.bootstrap-backup-$(date +%Y%m%d-%H%M%S)"
+      mv "${NV_DIR}" "${_NV_OLD}"
+      _info "Previous ${NV_DIR} kept at ${_NV_OLD}"
       mv "${_NV_TMP}" "${NV_DIR}"
       NV_CLONE_OK=true
     else
@@ -569,7 +572,10 @@ if $INSTALL_NSO; then
       # Preserve packs/custom and config.json
       [ -d "${NSO_DIR}/packs/custom" ] && cp -a "${NSO_DIR}/packs/custom/." "${_NSO_TMP}/packs/custom/"
       [ -f "${NSO_DIR}/config.json"  ] && cp -a "${NSO_DIR}/config.json"     "${_NSO_TMP}/config.json"
-      rm -rf "${NSO_DIR}"
+      # keep the old directory (any other custom content) instead of deleting it
+      _NSO_OLD="${NSO_DIR}.bootstrap-backup-$(date +%Y%m%d-%H%M%S)"
+      mv "${NSO_DIR}" "${_NSO_OLD}"
+      _info "Previous ${NSO_DIR} kept at ${_NSO_OLD}"
       mv "${_NSO_TMP}" "${NSO_DIR}"
       NSO_CLONE_OK=true
     else
